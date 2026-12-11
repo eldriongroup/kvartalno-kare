@@ -30,3 +30,4 @@ test-results/
 playwright-report/
 blob-report/
 coverage/
+apps/web-e2e/.local-tickets.json

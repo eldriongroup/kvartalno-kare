@@ -9,7 +9,7 @@ test('lobby shows healthy backend and connected WebSocket states', async ({ page
 
 test('table route presents the complete private table state', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/table');
+  await page.goto('/table/preview');
   await expect(page.getByLabel("Texas Hold'em table")).toBeVisible();
   await expect(page.locator('[data-seat-number]')).toHaveCount(8);
   await expect(page.locator('[data-seat-status="occupied"]')).toHaveCount(5);
@@ -53,7 +53,7 @@ test('table route presents the complete private table state', async ({ page }) =
 for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: 'mobile', width: 390, height: 844 }]) {
   test(`${viewport.name} table has no horizontal overflow or clipped controls`, async ({ page }, testInfo) => {
     await page.setViewportSize(viewport);
-    await page.goto('/table');
+    await page.goto('/table/preview');
     const measurements = await page.evaluate(() => ({
       bodyWidth: document.body.scrollWidth,
       viewportWidth: document.documentElement.clientWidth,
@@ -92,7 +92,7 @@ for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: '
 
 test('reduced motion disables table animations while preserving turn information', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/table');
+  await page.goto('/table/preview');
 
   const table = page.locator('.table-stage');
   const currentTurnSeat = page.locator('.current-turn');

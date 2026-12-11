@@ -1,5 +1,14 @@
 <section class="action-panel" aria-labelledby="turn-notification">
   <strong id="turn-notification">{{ notification() }}</strong>
-  <div class="actions">@for (action of actions(); track action.type) { <button type="button" disabled aria-describedby="preview-actions-note" [class.primary]="action.type === 'call' || action.type === 'check'" [class.raise]="action.type === 'raise'">{{ action.label }}</button> }</div>
-  <small id="preview-actions-note">Preview only — actions are unavailable.</small>
+  <div class="actions">
+    @for (action of actions(); track action.type) {
+      @if (action.type === 'raise') {
+        <label class="raise-input">Raise to
+          <input type="number" [min]="action.amount" [max]="action.maximum ?? action.amount" [value]="action.amount" [disabled]="disabled()" (input)="raiseAmount = $any($event.target).valueAsNumber" />
+        </label>
+      }
+      <button type="button" [disabled]="disabled()" [attr.aria-describedby]="preview() ? 'preview-actions-note' : null" [class.primary]="action.type === 'call' || action.type === 'check'" [class.raise]="action.type === 'raise'" (click)="choose(action)">{{ action.label }}</button>
+    }
+  </div>
+  @if (preview()) { <small id="preview-actions-note">Preview only — actions are unavailable.</small> }
 </section>

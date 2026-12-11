@@ -11,6 +11,10 @@
         @if (tableSeat.isCurrentTurn) { <em>Acting</em> }
       </div>
       @if (tableSeat.currentContribution > 0) { <span class="contribution">Current contribution {{ tableSeat.currentContribution }}</span> }
+      @if (tableSeat.lastAction) { <strong class="last-action" data-testid="last-action">{{ tableSeat.lastAction }}</strong> }
+      @if (tableSeat.winner) {
+        <div class="winner" data-testid="winner"><strong>WINNER</strong><span>+{{ tableSeat.award }} chips</span>@if (tableSeat.winningCategory) { <span>{{ tableSeat.winningCategory }}</span> }</div>
+      }
       @if (tableSeat.holeCards.visibility === 'visible') {
         <div class="hole-cards" aria-label="Your hole cards">@for (card of tableSeat.holeCards.cards; track card.rank + card.suit) { <app-playing-card [card]="card" /> }</div>
       } @else if (tableSeat.holeCards.count > 0) {

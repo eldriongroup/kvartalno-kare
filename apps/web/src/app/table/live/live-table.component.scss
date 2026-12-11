@@ -1,0 +1,7 @@
+:host { display: block; min-height: 100dvh; }
+.connect-screen { min-height: 100dvh; display: grid; place-items: center; padding: 1rem; }
+.connect-screen > a { position: absolute; top: 1rem; left: 1rem; color: #e1c170; }
+.connect-screen section { width: min(28rem, 100%); display: grid; gap: 1rem; padding: 2rem; border: 1px solid #53635d; border-radius: 1rem; background: #121b18; }
+.connect-screen label { display: grid; gap: .35rem; }.connect-screen input { min-height: 2.75rem; padding: .5rem; }button { min-height: 2.5rem; }
+.live-status { position: fixed; z-index: 10; top: .5rem; right: .5rem; display: flex; align-items: center; gap: .45rem; padding: .35rem; border-radius: .5rem; background: rgba(12,18,17,.94); }.error { color: #ffaaa5; }
+@media (max-width: 600px) { .live-status { top: auto; right: .25rem; bottom: 4.8rem; left: .25rem; flex-wrap: wrap; font-size: .7rem; } }

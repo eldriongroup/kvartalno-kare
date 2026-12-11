@@ -117,8 +117,12 @@ def test_two_clients_complete_hand_advance_and_start_second_hand() -> None:
         ticket_a = issue(client, "player-a", admin=True)
         ticket_b = issue(client, "player-b")
         with connect(client, ticket_a) as player_a, connect(client, ticket_b) as player_b:
-            assert receive_initial(player_a)["payload"]["revision"] == 0
-            assert receive_initial(player_b)["payload"]["revision"] == 0
+            initial_a = receive_initial(player_a)
+            initial_b = receive_initial(player_b)
+            assert initial_a["payload"]["revision"] == 0
+            assert initial_b["payload"]["revision"] == 0
+            assert initial_a["payload"]["capabilities"]["can_start_hand"] is True
+            assert initial_b["payload"]["capabilities"]["can_start_hand"] is False
             ack, snapshot_a, snapshot_b = command_frames(
                 player_a, player_b, start_message(str(uuid4()), 0), 1
             )
@@ -133,6 +137,15 @@ def test_two_clients_complete_hand_advance_and_start_second_hand() -> None:
             }
             assert players_a["player-a"] is not None and players_a["player-b"] is None
             assert players_b["player-b"] is not None and players_b["player-a"] is None
+            assert snapshot_a["payload"]["table"]["viewer_player_id"] == "player-a"
+            assert snapshot_b["payload"]["table"]["viewer_player_id"] == "player-b"
+            assert (
+                sum(
+                    frame["payload"]["table"]["viewer_legal_actions"] is not None
+                    for frame in (snapshot_a, snapshot_b)
+                )
+                == 1
+            )
             assert "remaining_deck" not in repr(snapshot_a)
 
             snapshots = {"player-a": snapshot_a, "player-b": snapshot_b}

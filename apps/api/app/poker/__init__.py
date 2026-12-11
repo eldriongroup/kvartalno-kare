@@ -33,6 +33,7 @@ from .evaluator import (
     evaluate_best,
     evaluate_five,
     evaluate_showdown,
+    winning_five,
 )
 from .model import (
     MAX_SEAT,
@@ -115,6 +116,7 @@ __all__ = [
     "evaluate_best",
     "evaluate_five",
     "evaluate_showdown",
+    "winning_five",
     "start_hand",
     "legal_actions",
     "apply_action",

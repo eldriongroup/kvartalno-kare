@@ -1,0 +1,22 @@
+@if (facade.view(); as table) {
+  <div class="live-status"><span data-testid="connection-state">{{ facade.connection() }} · revision {{ facade.revision() }}</span>
+    @if (facade.connection() === 'disconnected' || facade.connection() === 'error') {
+      <label>Fresh ticket <input type="password" autocomplete="off" [value]="ticket()" (input)="ticket.set($any($event.target).value)" /></label>
+      <button type="button" (click)="connect()">Reconnect</button>
+    }
+    <button type="button" (click)="facade.requestSnapshot()">Resync</button>
+    @if (facade.pending() && facade.connection() === 'ready') { <button type="button" (click)="facade.retryPending()">Retry pending</button> }
+    @if (facade.capabilities().can_start_hand) { <button type="button" data-testid="start-hand" [disabled]="facade.controlsDisabled()" (click)="facade.startHand()">Start hand</button> }
+    @if (facade.capabilities().can_advance_hand) { <button type="button" data-testid="advance-hand" [disabled]="facade.controlsDisabled()" (click)="facade.advanceHand()">Advance hand</button> }
+    @if (facade.error()) { <span class="error" role="alert">{{ facade.error() }}</span> }
+  </div>
+  <app-table [state]="table" [actionsDisabled]="facade.controlsDisabled()" [preview]="false" (actionSelected)="act($event)" />
+} @else {
+  <main class="connect-screen"><a routerLink="/lobby">← Lobby</a><section>
+    <h1>Join local demo table</h1><p>Paste a fresh single-use ticket. It stays in memory and is cleared after connection.</p>
+    <label>Gameplay ticket <input type="password" autocomplete="off" [value]="ticket()" (input)="ticket.set($any($event.target).value)" /></label>
+    <button type="button" (click)="connect()" [disabled]="facade.connection() === 'connecting'">Connect</button>
+    <p data-testid="connection-state">{{ facade.connection() }}</p>
+    @if (facade.error()) { <p class="error" role="alert">{{ facade.error() }}</p> }
+  </section></main>
+}

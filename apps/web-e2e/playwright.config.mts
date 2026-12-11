@@ -32,7 +32,7 @@ export default defineConfig({
   /* Run your local dev server before starting the tests */
   webServer: [
     {
-      command: 'python -m uvicorn app.main:app --host 127.0.0.1 --port 8000',
+      command: '.venv\\Scripts\\python.exe -m app.e2e_server',
       url: 'http://127.0.0.1:8000/health',
       reuseExistingServer: !process.env['CI'],
       cwd: `${workspaceRoot}/apps/api`,

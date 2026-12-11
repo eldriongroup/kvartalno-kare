@@ -1,5 +1,7 @@
 """Immutable, infrastructure-free values for the Hold'em domain foundation."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import NewType
@@ -68,6 +70,9 @@ class HandPlayer:
     all_in: bool = False
     has_acted: bool = False
     last_faced_bet: int = 0
+    last_action: ActionKind | None = None
+    last_action_amount: int | None = None
+    last_action_was_opening_bet: bool = False
 
     @property
     def contribution(self) -> int:
@@ -147,6 +152,10 @@ class HandResult:
     refund_tiers: tuple[RefundTier, ...]
     final_stacks: tuple[PlayerAmount, ...]
     showdown_ranks: tuple[tuple[PlayerId, int, tuple[int, ...]], ...]
+    showdown_hole_cards: tuple[tuple[PlayerId, tuple[Card, Card]], ...] = field(
+        default=(), repr=False
+    )
+    winning_cards: tuple[tuple[PlayerId, tuple[Card, ...]], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

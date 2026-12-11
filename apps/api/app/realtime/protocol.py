@@ -139,13 +139,20 @@ def ack_frame(command_id: UUID, outcome: CommandOutcome) -> dict[str, object]:
     }
 
 
-def snapshot_frame(snapshot: TableSnapshot) -> dict[str, object]:
+def snapshot_frame(snapshot: TableSnapshot, *, can_manage_hands: bool = False) -> dict[str, object]:
     return {
         "version": 1,
         "type": "table.snapshot",
         "payload": {
             "revision": snapshot.revision,
             "table": asdict(snapshot.projection),
+            "capabilities": {
+                "can_start_hand": can_manage_hands
+                and snapshot.projection.active_hand is None
+                and snapshot.projection.completed_hand is None,
+                "can_advance_hand": can_manage_hands
+                and snapshot.projection.completed_hand is not None,
+            },
         },
     }
 

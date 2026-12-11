@@ -97,9 +97,7 @@ def _materialize_cards(
             message = f"between {minimum} and {maximum} cards are required"
         raise InvalidCardCollectionError(message)
     if any(
-        type(card) is not Card
-        or not isinstance(card.rank, Rank)
-        or not isinstance(card.suit, Suit)
+        type(card) is not Card or not isinstance(card.rank, Rank) or not isinstance(card.suit, Suit)
         for card in materialized
     ):
         raise InvalidCardCollectionError("every item must be a valid Card")
@@ -162,6 +160,13 @@ def evaluate_best(cards: Iterable[Card]) -> HandRank:
     return max(_evaluate_valid_five(combo) for combo in combinations(materialized, 5))
 
 
+def winning_five(cards: Iterable[Card]) -> tuple[Card, ...]:
+    """Return a deterministic five-card combination producing the best rank."""
+
+    materialized = _materialize_cards(cards, minimum=5, maximum=7)
+    return max(combinations(materialized, 5), key=_evaluate_valid_five)
+
+
 def evaluate_showdown(
     community_cards: Iterable[Card],
     contenders: Iterable[ShowdownContender],
@@ -191,9 +196,7 @@ def evaluate_showdown(
         player_ids.add(entry.player_id)
 
     if any(
-        type(card) is not Card
-        or not isinstance(card.rank, Rank)
-        or not isinstance(card.suit, Suit)
+        type(card) is not Card or not isinstance(card.rank, Rank) or not isinstance(card.suit, Suit)
         for card in board
     ):
         raise InvalidShowdownError("community cards must all be valid Card values")

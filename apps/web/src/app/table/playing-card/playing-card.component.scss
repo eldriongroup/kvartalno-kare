@@ -1,7 +1,9 @@
-:host { display: inline-flex; }
-.card { width: clamp(2.2rem, 4vw, 3.4rem); aspect-ratio: .7; display: grid; place-content: center; border-radius: .38rem; box-shadow: 0 .35rem .8rem rgba(0,0,0,.35); }
+:host { display: inline-flex; flex: 0 0 auto; overflow: visible; }
+.card { width: clamp(2.65rem, 4.5vw, 3.65rem); min-width: 2.65rem; aspect-ratio: .7; display: grid; place-content: center; overflow: visible; border-radius: .38rem; box-shadow: 0 .35rem .8rem rgba(0,0,0,.35); }
 .card-face { position: relative; color: #17201d; background: #f7f1df; border: 1px solid #fff; }
 .card-face.red { color: #a8323e; }
-.rank { position: absolute; top: .2rem; left: .28rem; font: 800 clamp(.7rem, 1.5vw, 1rem)/1 Georgia, serif; }
-.suit { font-size: clamp(1.15rem, 2.5vw, 1.8rem); }
+.rank { position: absolute; z-index: 1; top: .22rem; left: .3rem; font: 900 clamp(.82rem, 1.6vw, 1.08rem)/1 Georgia, serif; }
+.suit { font-size: clamp(1.4rem, 2.8vw, 2rem); line-height: 1; }
+.winning { outline: .22rem solid #f5d35f; box-shadow: 0 0 1rem rgba(245,211,95,.9); }
 .card-back { overflow: hidden; color: rgba(241,213,142,.8); border: 2px solid #e8dfc8; background: repeating-linear-gradient(45deg, #253e50 0 4px, #1a2d3d 4px 8px); font-size: 1.2rem; }
+@media (max-width: 600px) { .card { width: 2.75rem; min-width: 2.75rem; } .rank { font-size: .9rem; } .suit { font-size: 1.55rem; } }

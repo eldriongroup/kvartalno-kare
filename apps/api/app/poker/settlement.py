@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import replace
 
 from .errors import InvalidHandStateError
-from .evaluator import evaluate_best
+from .evaluator import evaluate_best, winning_five
 from .model import (
     MAX_SEAT,
     ActiveHand,
@@ -18,9 +18,7 @@ from .model import (
 )
 
 
-def _clockwise_winners(
-    winner_ids: tuple[PlayerId, ...], hand: ActiveHand
-) -> tuple[PlayerId, ...]:
+def _clockwise_winners(winner_ids: tuple[PlayerId, ...], hand: ActiveHand) -> tuple[PlayerId, ...]:
     seat_by_id = {player.player_id: player.seat for player in hand.players}
     return tuple(
         sorted(
@@ -51,10 +49,7 @@ def settle_hand(table: TableState, reason: CompletionReason) -> TableState:
     ranks = (
         {}
         if reason is CompletionReason.FOLD
-        else {
-            player.player_id: evaluate_best((*hand.board, *player.hole_cards))
-            for player in live
-        }
+        else {player.player_id: evaluate_best((*hand.board, *player.hole_cards)) for player in live}
     )
     payouts_accumulator: defaultdict[PlayerId, int] = defaultdict(int)
     refunds_accumulator: defaultdict[PlayerId, int] = defaultdict(int)
@@ -76,9 +71,7 @@ def settle_hand(table: TableState, reason: CompletionReason) -> TableState:
             if contributor.folded:
                 raise InvalidHandStateError("a folded singleton contribution tier is invalid")
             refunds_accumulator[contributor.player_id] += amount
-            refund_tiers.append(
-                RefundTier(contributor.player_id, amount, lower_bound, level)
-            )
+            refund_tiers.append(RefundTier(contributor.player_id, amount, lower_bound, level))
             continue
         eligible = (
             live
@@ -146,6 +139,23 @@ def settle_hand(table: TableState, reason: CompletionReason) -> TableState:
                     ranks[player.player_id].tie_break,
                 )
                 for player in live
+            )
+        ),
+        showdown_hole_cards=(
+            ()
+            if reason is CompletionReason.FOLD
+            else tuple((player.player_id, player.hole_cards) for player in live)
+        ),
+        winning_cards=(
+            ()
+            if reason is CompletionReason.FOLD
+            else tuple(
+                (
+                    player.player_id,
+                    winning_five((*hand.board, *player.hole_cards)),
+                )
+                for player in live
+                if player.player_id in payouts
             )
         ),
     )

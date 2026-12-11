@@ -32,6 +32,7 @@
 .seat-position[data-position='bottom-right'] { top: 86%; left: 75%; }
 .action-dock { position: fixed; z-index: 5; bottom: 1rem; left: 50%; width: min(38rem, calc(100% - 2rem)); transform: translateX(-50%); }
 .waiting-state { text-align: center; color: #aab7b1; }
+.result { position: fixed; z-index: 4; left: 50%; bottom: 4.5rem; transform: translateX(-50%); padding: .6rem 1rem; border-radius: .6rem; color: #fff7df; background: rgba(12,18,17,.94); }
 @media (max-width: 600px) {
   .table-room { padding: .5rem .5rem 6.8rem; }
   .room-header { padding: 0 .35rem; }
