@@ -103,7 +103,11 @@ def create_app(
         await websocket.accept()
         connection: LiveConnection = await runtime.hub.register(table_id, websocket, caller)
         initial = await runtime.actor.snapshot(viewer_id=caller.player_id)
-        runtime.hub.enqueue_snapshot(connection, initial.revision, snapshot_frame(initial))
+        runtime.hub.enqueue_snapshot(
+            connection,
+            initial.revision,
+            snapshot_frame(initial, can_manage_hands=caller.is_admin),
+        )
         recent_commands: deque[float] = deque()
         try:
             while True:
@@ -132,7 +136,10 @@ def create_app(
                     message = parse_message(data)
                     if isinstance(message, SnapshotRequest):
                         snapshot = await runtime.actor.snapshot(viewer_id=caller.player_id)
-                        runtime.hub.enqueue(connection, snapshot_frame(snapshot))
+                        runtime.hub.enqueue(
+                            connection,
+                            snapshot_frame(snapshot, can_manage_hands=caller.is_admin),
+                        )
                         continue
                     command = to_command(table_id, caller, message)
                 except ProtocolError as error:

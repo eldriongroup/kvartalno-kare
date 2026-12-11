@@ -1,6 +1,8 @@
 """Local-only multiplayer runtime owned by the FastAPI lifespan."""
 
+import json
 from dataclasses import dataclass
+from pathlib import Path
 
 from app.poker import HandId, PlayerId, SeatedPlayer, TableState, standard_deck
 from app.table_actor import (
@@ -25,6 +27,7 @@ class MultiplayerSettings:
     max_message_bytes: int = 16_384
     commands_per_second: int = 20
     outbound_queue_size: int = 32
+    ticket_file: str | None = None
 
     def validate(self) -> None:
         if self.enabled and self.environment == "production":
@@ -70,11 +73,19 @@ class LocalMultiplayerRuntime:
         if self._hand_id_source is not None:
             sources["hand_id_source"] = self._hand_id_source
         self.actor = await self.registry.create(self.settings.demo_table_id, state, **sources)
+        if self.settings.ticket_file is not None:
+            tickets = {
+                "player-a": await self.issue_admin_ticket(ttl_seconds=300),
+                "player-b": await self.issue_demo_ticket(PlayerId("player-b"), ttl_seconds=300),
+            }
+            Path(self.settings.ticket_file).write_text(json.dumps(tickets), encoding="utf-8")
 
     async def close(self) -> None:
         await self.hub.close()
         await self.registry.close()
         self.actor = None
+        if self.settings.ticket_file is not None:
+            Path(self.settings.ticket_file).unlink(missing_ok=True)
 
     async def issue_demo_ticket(
         self, player_id: PlayerId, *, is_admin: bool = False, ttl_seconds: float = 30

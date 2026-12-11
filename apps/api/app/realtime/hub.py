@@ -72,7 +72,11 @@ class ConnectionHub:
     async def broadcast_latest(self, table_id: str, actor: TableActor) -> None:
         for connection in tuple(self._connections.get(table_id, ())):
             snapshot = await actor.snapshot(viewer_id=connection.caller.player_id)
-            self.enqueue_snapshot(connection, snapshot.revision, snapshot_frame(snapshot))
+            self.enqueue_snapshot(
+                connection,
+                snapshot.revision,
+                snapshot_frame(snapshot, can_manage_hands=connection.caller.is_admin),
+            )
 
     async def close(self) -> None:
         entries = [

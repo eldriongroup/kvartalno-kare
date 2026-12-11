@@ -89,16 +89,26 @@ def test_t08_main_side_pot_and_refund_have_independent_expected_values() -> None
         ("A", 300),
         ("B", 200),
     ]
-    assert [(item.player_id, item.amount) for item in result.completed_hand.refunds] == [
-        ("C", 100)
-    ]
+    assert [(item.player_id, item.amount) for item in result.completed_hand.refunds] == [("C", 100)]
     assert [
         (tier.player_id, tier.amount, tier.lower_bound, tier.upper_bound)
         for tier in result.completed_hand.refund_tiers
     ] == [("C", 100, 200, 300)]
-    assert sum(pot.amount for pot in result.completed_hand.pots) + sum(
-        tier.amount for tier in result.completed_hand.refund_tiers
-    ) == 600
+    assert (
+        sum(pot.amount for pot in result.completed_hand.pots)
+        + sum(tier.amount for tier in result.completed_hand.refund_tiers)
+        == 600
+    )
+    assert {player_id for player_id, _cards in result.completed_hand.showdown_hole_cards} == {
+        "A",
+        "B",
+        "C",
+    }
+    assert {player_id for player_id, _cards in result.completed_hand.winning_cards} == {
+        "A",
+        "B",
+    }
+    assert all(len(value) == 5 for _player_id, value in result.completed_hand.winning_cards)
 
 
 def test_ties_are_split_independently_across_main_and_side_pots() -> None:

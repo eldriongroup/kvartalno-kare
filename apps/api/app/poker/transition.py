@@ -83,9 +83,7 @@ def _validate_deck(ordered_deck: Sequence[Card]) -> tuple[Card, ...]:
     except TypeError as error:
         raise InvalidDeckError("the deck must be an ordered iterable of cards") from error
     if any(
-        type(card) is not Card
-        or not isinstance(card.rank, Rank)
-        or not isinstance(card.suit, Suit)
+        type(card) is not Card or not isinstance(card.rank, Rank) or not isinstance(card.suit, Suit)
         for card in deck
     ):
         raise InvalidDeckError("the deck contains an invalid card")
@@ -339,8 +337,7 @@ def _replace_player(hand: ActiveHand, updated: HandPlayer) -> ActiveHand:
     return replace(
         hand,
         players=tuple(
-            updated if player.player_id == updated.player_id else player
-            for player in hand.players
+            updated if player.player_id == updated.player_id else player for player in hand.players
         ),
     )
 
@@ -415,9 +412,7 @@ def _advance_after_action(table: TableState, after_seat: int) -> TableState:
         return settle_hand(table, CompletionReason.FOLD)
 
     actionable = tuple(
-        player
-        for player in live
-        if not player.all_in and _seat_stack(table, player.player_id) > 0
+        player for player in live if not player.all_in and _seat_stack(table, player.player_id) > 0
     )
     if len(actionable) <= 1:
         if actionable:
@@ -465,9 +460,7 @@ def apply_action(
     context = _action_context(
         table, hand_id=hand_id, hand_sequence=hand_sequence, player_id=player_id
     )
-    legal = legal_actions(
-        table, hand_id=hand_id, hand_sequence=hand_sequence, player_id=player_id
-    )
+    legal = legal_actions(table, hand_id=hand_id, hand_sequence=hand_sequence, player_id=player_id)
     if type(action) is not PlayerAction or not isinstance(action.kind, ActionKind):
         raise IllegalActionError("action must be a valid PlayerAction")
     if action.kind is ActionKind.RAISE_TO:
@@ -528,6 +521,17 @@ def apply_action(
         all_in=updated_stack == 0,
         has_acted=True,
         last_faced_bet=new_bet,
+        last_action=action.kind,
+        last_action_amount=(
+            contribution
+            if action.kind is ActionKind.CALL
+            else action.amount
+            if action.kind is ActionKind.RAISE_TO
+            else None
+        ),
+        last_action_was_opening_bet=(
+            action.kind is ActionKind.RAISE_TO and context.hand.current_bet == 0
+        ),
     )
     updated_hand = _replace_player(context.hand, updated_player)
     updated_hand = replace(
