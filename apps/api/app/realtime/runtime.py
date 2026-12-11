@@ -1,0 +1,116 @@
+"""Local-only multiplayer runtime owned by the FastAPI lifespan."""
+
+from dataclasses import dataclass
+
+from app.poker import HandId, PlayerId, SeatedPlayer, TableState, standard_deck
+from app.table_actor import (
+    CallerContext,
+    CommittedEvent,
+    InMemoryTableCommandStore,
+    TableActor,
+    TableActorRegistry,
+)
+from app.table_actor.actor import DeckSource, HandIdSource
+
+from .hub import ConnectionHub
+from .tickets import LocalTicketResolver
+
+
+@dataclass(frozen=True, slots=True)
+class MultiplayerSettings:
+    enabled: bool = False
+    environment: str = "development"
+    demo_table_id: str = "demo"
+    allowed_origins: tuple[str, ...] = ("http://127.0.0.1:4200", "http://localhost:4200")
+    max_message_bytes: int = 16_384
+    commands_per_second: int = 20
+    outbound_queue_size: int = 32
+
+    def validate(self) -> None:
+        if self.enabled and self.environment == "production":
+            raise RuntimeError("local multiplayer cannot be enabled in production")
+
+
+class LocalMultiplayerRuntime:
+    def __init__(
+        self,
+        settings: MultiplayerSettings,
+        *,
+        deck_source: DeckSource | None = None,
+        hand_id_source: HandIdSource | None = None,
+    ) -> None:
+        settings.validate()
+        self.settings = settings
+        self.tickets = LocalTicketResolver()
+        self.store = InMemoryTableCommandStore()
+        self.registry = TableActorRegistry(self.store)
+        self.hub = ConnectionHub(outbound_size=settings.outbound_queue_size)
+        self.actor: TableActor | None = None
+        self._deck_source = deck_source
+        self._hand_id_source = hand_id_source
+
+    async def start(self) -> None:
+        if not self.settings.enabled:
+            return
+        state = TableState(
+            (
+                SeatedPlayer(PlayerId("player-a"), 1, 100),
+                SeatedPlayer(PlayerId("player-b"), 5, 100),
+            )
+        )
+
+        async def notifier(_event: CommittedEvent) -> None:
+            actor = self.actor
+            if actor is not None:
+                await self.hub.broadcast_latest(self.settings.demo_table_id, actor)
+
+        sources: dict[str, object] = {"notifier": notifier}
+        if self._deck_source is not None:
+            sources["deck_source"] = self._deck_source
+        if self._hand_id_source is not None:
+            sources["hand_id_source"] = self._hand_id_source
+        self.actor = await self.registry.create(self.settings.demo_table_id, state, **sources)
+
+    async def close(self) -> None:
+        await self.hub.close()
+        await self.registry.close()
+        self.actor = None
+
+    async def issue_demo_ticket(
+        self, player_id: PlayerId, *, is_admin: bool = False, ttl_seconds: float = 30
+    ) -> str:
+        if not self.settings.enabled or player_id not in (
+            PlayerId("player-a"),
+            PlayerId("player-b"),
+        ):
+            raise ValueError("unknown local demo player")
+        return await self.tickets.issue(
+            self.settings.demo_table_id,
+            CallerContext(f"demo:{player_id}", player_id=player_id, is_admin=is_admin),
+            ttl_seconds=ttl_seconds,
+        )
+
+    async def issue_admin_ticket(self, *, ttl_seconds: float = 30) -> str:
+        return await self.issue_demo_ticket(
+            PlayerId("player-a"), is_admin=True, ttl_seconds=ttl_seconds
+        )
+
+    async def consume_ticket(self, table_id: str, token: str) -> CallerContext | None:
+        if table_id != self.settings.demo_table_id:
+            return None
+        caller = await self.tickets.consume(token, table_id)
+        if caller is None or caller.player_id not in (
+            PlayerId("player-a"),
+            PlayerId("player-b"),
+        ):
+            return None
+        return caller
+
+    @staticmethod
+    def deterministic_for_tests(settings: MultiplayerSettings) -> "LocalMultiplayerRuntime":
+        ids = iter((HandId("hand-1"), HandId("hand-2"), HandId("hand-3")))
+        return LocalMultiplayerRuntime(
+            settings,
+            deck_source=standard_deck,
+            hand_id_source=lambda: next(ids),
+        )
