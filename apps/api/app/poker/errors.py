@@ -51,3 +51,39 @@ class InvalidContenderError(PokerDomainError):
 
 class InvalidContenderIdError(PokerDomainError):
     """Raised when a showdown contender identifier is invalid or duplicated."""
+
+
+class NoActiveHandError(PokerDomainError):
+    """Raised when an action requires an active hand."""
+
+
+class HandAlreadyCompletedError(PokerDomainError):
+    """Raised when a completed hand is targeted again."""
+
+
+class HandMismatchError(PokerDomainError):
+    """Raised when a command targets a different hand identifier."""
+
+
+class InvalidHandSequenceError(PokerDomainError):
+    """Raised when a hand sequence is malformed, stale, or nonconsecutive."""
+
+
+class UnknownPlayerError(PokerDomainError):
+    """Raised when a player is not participating in the active hand."""
+
+
+class InvalidActorError(PokerDomainError):
+    """Raised when a player acts out of turn or cannot act."""
+
+
+class InvalidActionAmountError(PokerDomainError):
+    """Raised when an action amount is malformed or outside stack bounds."""
+
+
+class IllegalActionError(PokerDomainError):
+    """Raised when a well-formed action is not currently legal."""
+
+
+class InvalidHandStateError(PokerDomainError):
+    """Raised when an internal hand state violates domain invariants."""
