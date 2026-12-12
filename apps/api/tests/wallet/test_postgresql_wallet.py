@@ -13,6 +13,8 @@ from app.table_actor import (
     CallerContext,
     FundingCommand,
     FundingKind,
+    LobbyCommand,
+    LobbyKind,
     PostgreSQLTableCommandStore,
     TableActor,
 )
@@ -131,6 +133,7 @@ def test_actor_store_uses_private_schema_and_is_restartable() -> None:
     assert loaded == StoredTable(state, 1)
     assert duplicate is not None and duplicate.outcome == outcome
     assert loaded.state.active_hand is not None
+    assert state.active_hand is not None
     assert loaded.state.active_hand.remaining_deck == state.active_hand.remaining_deck
     restarted.close()
     store.close()
@@ -160,6 +163,21 @@ def test_actor_funding_is_atomic_idempotent_and_recoverable() -> None:
         actor = await TableActor.create("atomic", store, TableState(()))
         await actor.start()
         caller = CallerContext(account.id, PlayerId("funded-player"))
+        opened = await actor.submit(
+            LobbyCommand(
+                "atomic",
+                uuid4(),
+                CallerContext(admin.account_id, is_admin=True),
+                0,
+                LobbyKind.OPEN,
+                small_blind=5,
+                big_blind=10,
+                minimum_buy_in=20,
+                maximum_buy_in=100,
+                capacity=8,
+            )
+        )
+        assert opened.accepted and opened.revision == 1
 
         def command(
             kind: FundingKind,
@@ -182,20 +200,20 @@ def test_actor_funding_is_atomic_idempotent_and_recoverable() -> None:
             )
 
         buy_id = uuid4()
-        bought = await actor.submit(command(FundingKind.BUY_IN, 0, 20, buy_id))
+        bought = await actor.submit(command(FundingKind.BUY_IN, 1, 20, buy_id))
         assert bought.accepted, bought
         assert (bought.accepted, bought.revision, bought.wallet_balance, bought.stack) == (
             True,
-            1,
+            2,
             180,
             20,
         )
-        replay = await actor.submit(command(FundingKind.BUY_IN, 0, 20, buy_id))
+        replay = await actor.submit(command(FundingKind.BUY_IN, 1, 20, buy_id))
         assert replay == bought
-        topped = await actor.submit(command(FundingKind.TOP_UP, 1, 30))
-        assert (topped.wallet_balance, topped.stack, topped.revision) == (150, 50, 2)
-        cashed = await actor.submit(command(FundingKind.CASH_OUT, 2, None))
-        assert (cashed.wallet_balance, cashed.stack, cashed.revision) == (200, 0, 3)
+        topped = await actor.submit(command(FundingKind.TOP_UP, 2, 30))
+        assert (topped.wallet_balance, topped.stack, topped.revision) == (150, 50, 3)
+        cashed = await actor.submit(command(FundingKind.CASH_OUT, 3, None))
+        assert (cashed.wallet_balance, cashed.stack, cashed.revision) == (200, 0, 4)
         await actor.stop()
 
         with service.engine.connect() as db:
@@ -216,7 +234,7 @@ def test_actor_funding_is_atomic_idempotent_and_recoverable() -> None:
                 db.execute(
                     text("select revision from poker_tables where table_id='atomic'")
                 ).scalar_one()
-                == 3
+                == 4
             )
             assert (
                 db.execute(
@@ -233,7 +251,7 @@ def test_actor_funding_is_atomic_idempotent_and_recoverable() -> None:
         failed_actor = await TableActor.create("atomic", failed_store, TableState(()))
         await failed_actor.start()
         failed_store.fail_before_commit = True
-        failed = await failed_actor.submit(command(FundingKind.BUY_IN, 3, 20))
+        failed = await failed_actor.submit(command(FundingKind.BUY_IN, 4, 20))
         assert failed.code is OutcomeCode.STORE_UNAVAILABLE
         await failed_actor.stop(drain=False)
         with service.engine.connect() as db:
@@ -254,7 +272,7 @@ def test_actor_funding_is_atomic_idempotent_and_recoverable() -> None:
                 db.execute(
                     text("select revision from poker_tables where table_id='atomic'")
                 ).scalar_one()
-                == 3
+                == 4
             )
 
         # Commit succeeds but acknowledgement is ambiguous; restart recovers and retry is stable.
@@ -264,7 +282,7 @@ def test_actor_funding_is_atomic_idempotent_and_recoverable() -> None:
         await ambiguous_actor.start()
         ambiguous_id = uuid4()
         ambiguous_store.ambiguous_after_commit = True
-        uncertain = await ambiguous_actor.submit(command(FundingKind.BUY_IN, 3, 20, ambiguous_id))
+        uncertain = await ambiguous_actor.submit(command(FundingKind.BUY_IN, 4, 20, ambiguous_id))
         assert uncertain.code is OutcomeCode.STORE_UNAVAILABLE
         await ambiguous_actor.stop(drain=False)
 
@@ -272,7 +290,7 @@ def test_actor_funding_is_atomic_idempotent_and_recoverable() -> None:
         isolate_store(recovered_store)
         recovered = await TableActor.create("atomic", recovered_store, TableState(()))
         await recovered.start()
-        duplicate = await recovered.submit(command(FundingKind.BUY_IN, 3, 20, ambiguous_id))
+        duplicate = await recovered.submit(command(FundingKind.BUY_IN, 4, 20, ambiguous_id))
         assert (
             duplicate.accepted,
             duplicate.revision,
@@ -280,12 +298,12 @@ def test_actor_funding_is_atomic_idempotent_and_recoverable() -> None:
             duplicate.stack,
         ) == (
             True,
-            4,
+            5,
             180,
             20,
         )
-        first = command(FundingKind.TOP_UP, 4, 10)
-        second = command(FundingKind.TOP_UP, 4, 10)
+        first = command(FundingKind.TOP_UP, 5, 10)
+        second = command(FundingKind.TOP_UP, 5, 10)
         outcomes = await asyncio.gather(recovered.submit(first), recovered.submit(second))
         assert sorted(item.code.value for item in outcomes) == ["accepted", "stale_revision"]
         await recovered.stop()

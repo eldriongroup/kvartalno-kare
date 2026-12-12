@@ -409,13 +409,16 @@ class LocalMultiplayerRuntime:
             if not outcome.accepted:
                 return
             snapshot = await actor.snapshot()
+        dealer_seat = snapshot.projection.next_dealer_seat
+        if dealer_seat is None:
+            dealer_seat = int(eligible[0]["seat"])
         await actor.submit(
             StartHandCommand(
                 self.settings.demo_table_id,
                 uuid5(NAMESPACE_URL, f"auto-start:{sequence}:{hand_sequence}"),
                 CallerContext("system:lobby", is_admin=True),
                 snapshot.revision,
-                int(eligible[0]["seat"]),
+                dealer_seat,
                 int(session["small_blind"]),
                 int(session["big_blind"]),
             )
