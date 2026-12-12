@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.auth import AuthError, AuthService
 from app.auth.api import AuthSettings, create_auth_router
+from app.lobby import create_lobby_router
 from app.realtime.hub import LiveConnection
 from app.realtime.protocol import (
     ProtocolError,
@@ -119,6 +120,9 @@ def create_app(
             allow_headers=["Authorization", "Content-Type"],
         )
         application.include_router(create_auth_router(actual_auth))
+        application.include_router(
+            create_lobby_router(actual_auth.database_url, actual_settings.demo_table_id)
+        )
 
         @application.middleware("http")
         async def require_secure_auth(

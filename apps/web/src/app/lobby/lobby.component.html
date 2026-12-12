@@ -1,28 +1,12 @@
-<main class="page-shell">
-  <section class="hero" aria-labelledby="app-title">
-    <p class="eyebrow">Private table · virtual chips</p>
-    <h1 id="app-title">Kvartalno Kare</h1>
-    <p class="intro">A familiar table for the neighbourhood crew, now with a clean digital lobby.</p>
-    @if (wallet() !== null) { <p data-testid="wallet-balance">Wallet: {{ wallet() }} chips</p> }
-    @if (auth.authenticated()) { <label>Buy-in chips <input type="number" min="1" [value]="buyInAmount()" (input)="buyInAmount.set(+$any($event.target).value)" /></label><button type="button" (click)="buyIn()">Buy in</button>@if (walletMessage()) { <p>{{ walletMessage() }}</p> }<a routerLink="/play">Enter funded table</a> }
-
-    <div class="status-grid" aria-label="Service status">
-      <article class="status-card">
-        <span class="status-dot" [attr.data-state]="health.state()"></span>
-        <div>
-          <span class="label">Backend</span>
-          <strong data-testid="health-state">{{ health.state() }}</strong>
-        </div>
-      </article>
-      <article class="status-card">
-        <span class="status-dot" [attr.data-state]="websocket.state()"></span>
-        <div>
-          <span class="label">WebSocket</span>
-          <strong data-testid="ws-state">{{ websocket.state() }}</strong>
-        </div>
-      </article>
-    </div>
-
-    <a class="primary-action" routerLink="/table">Enter table shell <span aria-hidden="true">→</span></a>
-  </section>
-</main>
+<main class="page-shell"><section class="hero" aria-labelledby="app-title">
+  <p class="eyebrow">Private table · virtual chips</p><h1 id="app-title">Kvartalno Kare</h1>
+  @if (lobby(); as table) {
+    <p data-testid="table-status">Table: {{ table.status }} · Blinds {{ table.small_blind }}/{{ table.big_blind }}</p>
+    <p data-testid="wallet-balance">Wallet: {{ table.own_wallet }} chips</p>
+    <section aria-label="Seats"><h2>Seats</h2>@for (seat of table.seats; track seat.seat) { <p>Seat {{ seat.seat + 1 }}: {{ seat.username }} · {{ seat.stack }} · {{ seat.ready ? 'READY' : 'SITTING OUT' }}</p> }</section>
+    @if (!table.own_seat && table.status === 'open') { <label>Seat <select [value]="selectedSeat()" (change)="selectedSeat.set(+$any($event.target).value)">@for (seat of table.available_seats; track seat) { <option [value]="seat">{{ seat + 1 }}</option> }</select></label><label>Buy-in chips <input type="number" [min]="table.minimum_buy_in" [max]="table.maximum_buy_in" [value]="buyInAmount()" (input)="buyInAmount.set(+$any($event.target).value)" /></label><button type="button" (click)="buyIn()">Claim seat & buy in</button> }
+    @if (table.own_seat) { <a routerLink="/play">Enter table</a><button type="button" (click)="ready(table.own_seat.ready ? 'sit-out' : 'return')">{{ table.own_seat.ready ? 'Sit out' : 'Return' }}</button> }
+    @if (walletMessage()) { <p role="status">{{ walletMessage() }}</p> }
+  }
+  <div class="status-grid" aria-label="Service status"><article class="status-card"><span class="status-dot" [attr.data-state]="health.state()"></span><div><span class="label">Backend</span><strong data-testid="health-state">{{ health.state() }}</strong></div></article><article class="status-card"><span class="status-dot" [attr.data-state]="websocket.state()"></span><div><span class="label">WebSocket</span><strong data-testid="ws-state">{{ websocket.state() }}</strong></div></article></div>
+</section></main>

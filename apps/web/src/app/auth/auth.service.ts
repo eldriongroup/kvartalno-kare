@@ -1,6 +1,8 @@
 import { Injectable, computed, signal } from '@angular/core';
 
 export interface Account { readonly id: string; readonly username: string; readonly role: 'admin' | 'player'; }
+export interface LobbySeat { readonly seat: number; readonly username: string; readonly stack: number; readonly ready: boolean; }
+export interface LobbyState { readonly status: 'closed'|'open'|'closing'; readonly small_blind: number; readonly big_blind: number; readonly minimum_buy_in: number; readonly maximum_buy_in: number; readonly capacity: number; readonly seats: readonly LobbySeat[]; readonly available_seats: readonly number[]; readonly own_wallet: number; readonly own_seat: LobbySeat|null; }
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
@@ -55,13 +57,18 @@ export class AuthService {
     return ((await response.json()) as { balance: number }).balance;
   }
 
-  async moveTableFunds(action: 'buy-in' | 'top-up' | 'cash-out', amount?: number): Promise<void> {
+  async moveTableFunds(action: 'buy-in' | 'top-up' | 'cash-out', amount?: number, seat?: number): Promise<void> {
     const response = await this.authorized(`/auth/table-funds/${action}`, {
       method: 'POST',
-      body: JSON.stringify({ table_id: 'demo', operation_id: crypto.randomUUID(), ...(amount === undefined ? {} : { amount }) }),
+      body: JSON.stringify({ table_id: 'demo', operation_id: crypto.randomUUID(), ...(amount === undefined ? {} : { amount }), ...(seat === undefined ? {} : { seat }) }),
     });
     if (!response.ok) throw new Error(((await response.json()) as { detail?: string }).detail ?? 'Wallet operation failed');
   }
+
+  async lobby(): Promise<LobbyState> { const response = await this.authorized('/lobby', { method: 'GET' }); if (!response.ok) throw new Error('Lobby unavailable'); return response.json() as Promise<LobbyState>; }
+  async readiness(action: 'sit-out'|'return'): Promise<LobbyState> { const response = await this.authorized(`/lobby/${action}`, { method:'POST', body:JSON.stringify({operation_id:crypto.randomUUID()}) }); if (!response.ok) throw new Error(((await response.json()) as {detail?:string}).detail ?? 'Action failed'); return response.json() as Promise<LobbyState>; }
+  async tableAdmin(action: 'start'|'close', settings?: {small_blind:number;big_blind:number;minimum_buy_in:number;maximum_buy_in:number;capacity:number}): Promise<LobbyState> { const route = settings ? 'open' : action; const response = await this.authorized(`/lobby/admin/${route}`, {method:'POST', body:JSON.stringify({operation_id:crypto.randomUUID(), ...(settings ?? {})})}); if (!response.ok) throw new Error(((await response.json()) as {detail?:string}).detail ?? 'Admin action failed'); return response.json() as Promise<LobbyState>; }
+  async removePlayer(username: string): Promise<LobbyState> { const response = await this.authorized('/lobby/admin/remove', {method:'POST', body:JSON.stringify({operation_id:crypto.randomUUID(), username})}); if (!response.ok) throw new Error(((await response.json()) as {detail?:string}).detail ?? 'Remove failed'); return response.json() as Promise<LobbyState>; }
 
   private authorized(url: string, init: RequestInit): Promise<Response> {
     const token = this.accessToken();

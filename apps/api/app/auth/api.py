@@ -73,6 +73,7 @@ class TableFundsBody(StrictBody):
     table_id: str = "demo"
     operation_id: UUID
     amount: int
+    seat: int | None = None
 
 
 class CashOutBody(StrictBody):
@@ -201,10 +202,12 @@ def create_auth_router(settings: AuthSettings) -> APIRouter:
         runtime = request.app.state.multiplayer
         if runtime.actor is None:
             raise HTTPException(503, detail="actor_unavailable")
+        membership = None
         try:
             membership = auth.membership(current, table_id)
         except AuthError as error:
-            raise HTTPException(403, detail=error.code) from None
+            if kind is not FundingKind.BUY_IN:
+                raise HTTPException(403, detail=error.code) from None
         snapshot = await runtime.actor.snapshot()
         if isinstance(runtime.store, InMemoryTableCommandStore):
             try:
@@ -250,23 +253,32 @@ def create_auth_router(settings: AuthSettings) -> APIRouter:
                 "stack": result.stack,
                 "replayed": result.replayed,
             }
+        seat = (
+            membership.seat
+            if membership is not None
+            else getattr(request.state, "claim_seat", None)
+        )
+        if seat is None:
+            raise HTTPException(400, detail="seat_required")
+        player_id = PlayerId(membership.player_id if membership is not None else current.account_id)
         outcome = await runtime.actor.submit(
             FundingCommand(
                 table_id=table_id,
                 command_id=operation_id,
                 caller=CallerContext(
                     current.account_id,
-                    player_id=PlayerId(membership.player_id),
+                    player_id=player_id,
                     is_admin=current.role == "admin",
                 ),
                 expected_revision=snapshot.revision,
                 kind=kind,
                 account_id=current.account_id,
-                player_id=PlayerId(membership.player_id),
-                seat=membership.seat,
+                player_id=player_id,
+                seat=seat,
                 amount=amount,
                 minimum_buy_in=settings.minimum_buy_in,
                 maximum_buy_in=settings.maximum_buy_in,
+                claim_seat=membership is None,
             )
         )
         if not outcome.accepted:
@@ -290,6 +302,7 @@ def create_auth_router(settings: AuthSettings) -> APIRouter:
         current: Identity = Depends(identity),
         auth: AuthService = Depends(service),
     ) -> dict[str, object]:
+        request.state.claim_seat = body.seat
         return await submit_funding(
             request,
             auth,
