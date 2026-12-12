@@ -7,16 +7,17 @@ import asyncio
 import json
 from dataclasses import replace
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import Connection, Engine, create_engine, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from app.auth.service import normalize_database_url
-from app.poker import TableState
+from app.poker import HandId, PlayerId, TableState
 
 from .codec import SCHEMA_VERSION, decode_outcome, decode_table, encode
 from .model import (
+    ActionDeadline,
     CommandOutcome,
     CommitRequest,
     FundingKind,
@@ -46,7 +47,9 @@ class PostgreSQLTableCommandStore:
             row = (
                 db.execute(
                     text(
-                        "SELECT revision, schema_version, state FROM poker_tables WHERE table_id=:id"
+                        "SELECT revision,schema_version,state,deadline_token,deadline_at,"
+                        "deadline_hand_id,deadline_hand_sequence,deadline_player_id "
+                        "FROM poker_tables WHERE table_id=:id"
                     ),
                     {"id": table_id},
                 )
@@ -57,7 +60,16 @@ class PostgreSQLTableCommandStore:
             return None
         if row["schema_version"] != SCHEMA_VERSION:
             raise StoreCommitError("unsupported durable table schema")
-        return StoredTable(decode_table(row["state"]), int(row["revision"]))
+        deadline = None
+        if row["deadline_token"] is not None:
+            deadline = ActionDeadline(
+                UUID(row["deadline_token"]),
+                row["deadline_at"],
+                HandId(row["deadline_hand_id"]),
+                int(row["deadline_hand_sequence"]),
+                PlayerId(row["deadline_player_id"]),
+            )
+        return StoredTable(decode_table(row["state"]), int(row["revision"]), deadline)
 
     async def lookup(self, key: IdempotencyKey) -> StoredCommand | None:
         return await asyncio.to_thread(self._lookup, key)
@@ -159,7 +171,10 @@ class PostgreSQLTableCommandStore:
                 )
                 updated = db.execute(
                     text("""UPDATE poker_tables SET revision=:new_revision,
-                    state=CAST(:state AS jsonb), updated_at=:now
+                    state=CAST(:state AS jsonb),updated_at=:now,deadline_token=:deadline_token,
+                    deadline_at=:deadline_at,deadline_hand_id=:deadline_hand_id,
+                    deadline_hand_sequence=:deadline_hand_sequence,
+                    deadline_player_id=:deadline_player_id
                     WHERE table_id=:table_id AND revision=:base_revision"""),
                     {
                         "new_revision": committed_revision,
@@ -167,6 +182,21 @@ class PostgreSQLTableCommandStore:
                         "now": datetime.now(UTC),
                         "table_id": request.table_id,
                         "base_revision": request.base_revision,
+                        "deadline_token": (
+                            None if request.deadline is None else str(request.deadline.token)
+                        ),
+                        "deadline_at": (
+                            None if request.deadline is None else request.deadline.expires_at
+                        ),
+                        "deadline_hand_id": (
+                            None if request.deadline is None else request.deadline.hand_id
+                        ),
+                        "deadline_hand_sequence": (
+                            None if request.deadline is None else request.deadline.hand_sequence
+                        ),
+                        "deadline_player_id": (
+                            None if request.deadline is None else request.deadline.player_id
+                        ),
                     },
                 )
                 if updated.rowcount != 1:

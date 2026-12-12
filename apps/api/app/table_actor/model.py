@@ -1,6 +1,7 @@
 """Typed command and safe outcome values for table command processing."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum
 from typing import TypeAlias
 from uuid import UUID
@@ -39,6 +40,24 @@ class PlayerActionCommand:
     hand_id: HandId
     hand_sequence: int
     action: PlayerAction
+
+
+@dataclass(frozen=True, slots=True)
+class ActionDeadline:
+    token: UUID
+    expires_at: datetime
+    hand_id: HandId
+    hand_sequence: int
+    player_id: PlayerId
+
+
+@dataclass(frozen=True, slots=True)
+class TimeoutCommand:
+    table_id: TableId
+    command_id: UUID
+    caller: CallerContext
+    expected_revision: int
+    deadline: ActionDeadline
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +124,7 @@ class LobbyCommand:
 TableCommand: TypeAlias = (
     StartHandCommand
     | PlayerActionCommand
+    | TimeoutCommand
     | BetweenHandsCommand
     | SeatSyncCommand
     | FundingCommand
@@ -141,6 +161,7 @@ class CommandOutcome:
 class TableSnapshot:
     revision: int
     projection: PublicTableState
+    deadline: ActionDeadline | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +177,7 @@ class CommittedEvent:
 class StoredTable:
     state: TableState
     revision: int
+    deadline: ActionDeadline | None = None
 
 
 IdempotencyKey: TypeAlias = tuple[ActorId, UUID]
@@ -180,3 +202,4 @@ class CommitRequest:
     event_type: str | None
     funding: FundingCommand | None = None
     lobby: LobbyCommand | None = None
+    deadline: ActionDeadline | None = None

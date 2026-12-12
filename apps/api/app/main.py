@@ -53,6 +53,8 @@ def _settings_from_environment() -> MultiplayerSettings:
         environment=environment,
         allowed_origins=origins,
         database_url=os.getenv("DATABASE_URL"),
+        disconnect_grace_seconds=float(os.getenv("POKER_DISCONNECT_GRACE_SECONDS", "120")),
+        action_timeout_seconds=float(os.getenv("POKER_ACTION_TIMEOUT_SECONDS", "30")),
     )
 
 
@@ -188,6 +190,7 @@ def create_app(
             caller,
             None if grant is None else grant.session_id,
         )
+        await runtime.player_connected(caller.actor_id)
         initial = await runtime.actor.snapshot(viewer_id=caller.player_id)
         runtime.hub.enqueue_snapshot(
             connection,
@@ -252,6 +255,7 @@ def create_app(
             return
         finally:
             await runtime.hub.unregister(table_id, connection)
+            await runtime.player_disconnected(caller.actor_id)
 
     return application
 

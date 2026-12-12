@@ -2,6 +2,7 @@
 
 from .actor import TableActor
 from .model import (
+    ActionDeadline,
     BetweenHandsCommand,
     CallerContext,
     CommandOutcome,
@@ -15,6 +16,7 @@ from .model import (
     SeatSyncCommand,
     StartHandCommand,
     TableSnapshot,
+    TimeoutCommand,
 )
 from .postgres_store import PostgreSQLTableCommandStore
 from .registry import DuplicateTableOwnerError, TableActorRegistry
@@ -28,6 +30,7 @@ from .store import (
 )
 
 __all__ = [
+    "ActionDeadline",
     "BetweenHandsCommand",
     "CallerContext",
     "CommandOutcome",
@@ -51,4 +54,5 @@ __all__ = [
     "TableActorRegistry",
     "TableCommandStore",
     "TableSnapshot",
+    "TimeoutCommand",
 ]

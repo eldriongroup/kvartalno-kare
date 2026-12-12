@@ -73,7 +73,8 @@ def create_lobby_router(database_url: str, table_id: str = "demo") -> APIRouter:
             )
             seats = (
                 db.execute(
-                    text("""SELECT f.account_id,f.player_id,f.seat,f.stack,f.ready,a.username
+                    text("""SELECT f.account_id,f.player_id,f.seat,f.stack,f.ready,
+                    f.disconnected_at,a.username
                 FROM funded_table_seats f JOIN auth_accounts a ON a.id=f.account_id
                 WHERE f.table_id=:table ORDER BY f.seat"""),
                     {"table": table_id},
@@ -104,6 +105,7 @@ def create_lobby_router(database_url: str, table_id: str = "demo") -> APIRouter:
                 "username": row["username"],
                 "stack": int(row["stack"]),
                 "ready": bool(row["ready"]),
+                "disconnected": row["disconnected_at"] is not None,
             }
             for row in seats
         ]

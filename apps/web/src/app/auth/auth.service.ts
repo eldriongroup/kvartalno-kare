@@ -1,7 +1,7 @@
 import { Injectable, computed, signal } from '@angular/core';
 
 export interface Account { readonly id: string; readonly username: string; readonly role: 'admin' | 'player'; }
-export interface LobbySeat { readonly seat: number; readonly username: string; readonly stack: number; readonly ready: boolean; }
+export interface LobbySeat { readonly seat: number; readonly username: string; readonly stack: number; readonly ready: boolean; readonly disconnected: boolean; }
 export interface LobbyState { readonly status: 'closed'|'open'|'closing'; readonly small_blind: number; readonly big_blind: number; readonly minimum_buy_in: number; readonly maximum_buy_in: number; readonly capacity: number; readonly seats: readonly LobbySeat[]; readonly available_seats: readonly number[]; readonly own_wallet: number; readonly own_seat: LobbySeat|null; }
 
 @Injectable({ providedIn: 'root' })

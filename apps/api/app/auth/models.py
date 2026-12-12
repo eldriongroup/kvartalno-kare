@@ -76,6 +76,7 @@ class FundedTableSeat(Base):
     seat: Mapped[int] = mapped_column(Integer)
     stack: Mapped[int] = mapped_column(BigInteger)
     ready: Mapped[bool] = mapped_column(default=True)
+    disconnected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class PokerTableSession(Base):

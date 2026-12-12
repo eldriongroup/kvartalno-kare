@@ -1,5 +1,6 @@
 @if (facade.view(); as table) {
   <div class="live-status"><span data-testid="connection-state">{{ facade.connection() }} · revision {{ facade.revision() }}</span>
+    @if (countdown() !== null) { <span data-testid="action-countdown">Action time: {{ countdown() }}s</span> }
     @if (auth.authenticated()) { <button type="button" (click)="logout()">Logout</button> }
     @if (facade.connection() === 'disconnected' || facade.connection() === 'error') {
       <label>Fresh ticket <input type="password" autocomplete="off" [value]="ticket()" (input)="ticket.set($any($event.target).value)" /></label>

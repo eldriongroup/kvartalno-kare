@@ -62,6 +62,7 @@ export interface SnapshotFrame {
   readonly type: 'table.snapshot';
   readonly payload: {
     readonly revision: number;
+    readonly action_deadline?: { readonly token: string; readonly expires_at: string; readonly player_id: string } | null;
     readonly table: WireTable;
     readonly capabilities: { readonly can_start_hand: boolean; readonly can_advance_hand: boolean };
   };

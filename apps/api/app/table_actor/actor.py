@@ -5,16 +5,20 @@ import json
 import secrets
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from typing import TypeAlias
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from app.poker import (
+    ActionKind,
     Card,
     HandId,
+    PlayerAction,
     PokerDomainError,
     SeatedPlayer,
     TableState,
     apply_action,
+    legal_actions,
     project_table,
     standard_deck,
     start_hand,
@@ -22,6 +26,7 @@ from app.poker import (
 )
 
 from .model import (
+    ActionDeadline,
     BetweenHandsCommand,
     CommandOutcome,
     CommitRequest,
@@ -38,6 +43,7 @@ from .model import (
     TableCommand,
     TableId,
     TableSnapshot,
+    TimeoutCommand,
 )
 from .store import StoreError, TableCommandStore
 
@@ -77,6 +83,13 @@ def _fingerprint(command: TableCommand) -> str:
             "hand_sequence": command.hand_sequence,
             "action": command.action.kind.value,
             "amount": command.action.amount,
+        }
+    elif isinstance(command, TimeoutCommand):
+        base["payload"] = {
+            "deadline_token": str(command.deadline.token),
+            "hand_id": command.deadline.hand_id,
+            "hand_sequence": command.deadline.hand_sequence,
+            "player_id": command.deadline.player_id,
         }
     elif isinstance(command, SeatSyncCommand):
         base["payload"] = {
@@ -161,6 +174,7 @@ class TableActor:
         hand_id_source: HandIdSource = opaque_hand_id,
         notifier: EventNotifier | None = None,
         notification_timeout: float = 0.25,
+        action_timeout_seconds: float = 30,
     ) -> None:
         if queue_size <= 0:
             raise ValueError("queue_size must be positive")
@@ -172,6 +186,7 @@ class TableActor:
         self._hand_id_source = hand_id_source
         self._notifier = notifier
         self._notification_timeout = notification_timeout
+        self._action_timeout_seconds = action_timeout_seconds
         self._task: asyncio.Task[None] | None = None
         self._accepting = False
         self._failed = False
@@ -217,6 +232,7 @@ class TableActor:
         return TableSnapshot(
             adopted.revision,
             project_table(adopted.state, viewer_id=viewer_id),  # type: ignore[arg-type]
+            adopted.deadline,
         )
 
     async def stop(self, *, drain: bool = True) -> None:
@@ -310,6 +326,25 @@ class TableActor:
                     player_id=command.player_id,
                     action=command.action,
                 )
+            elif isinstance(command, TimeoutCommand):
+                if self._adopted.deadline != command.deadline:
+                    raise PokerDomainError("stale action deadline")
+                legal = legal_actions(
+                    state,
+                    hand_id=command.deadline.hand_id,
+                    hand_sequence=command.deadline.hand_sequence,
+                    player_id=command.deadline.player_id,
+                )
+                timeout_action = PlayerAction(
+                    ActionKind.CHECK if legal.can_check else ActionKind.FOLD
+                )
+                next_state = apply_action(
+                    state,
+                    hand_id=command.deadline.hand_id,
+                    hand_sequence=command.deadline.hand_sequence,
+                    player_id=command.deadline.player_id,
+                    action=timeout_action,
+                )
             elif isinstance(command, BetweenHandsCommand):
                 next_state = to_between_hands(state)
             elif isinstance(command, SeatSyncCommand):
@@ -334,6 +369,7 @@ class TableActor:
             return outcome
 
         next_revision = revision + (next_state != state or isinstance(command, LobbyCommand))
+        next_deadline = self._deadline_for(next_state, next_revision)
         outcome = CommandOutcome(
             True,
             OutcomeCode.ACCEPTED,
@@ -341,11 +377,17 @@ class TableActor:
             submission_sequence=sequence,
         )
         committed = await self._commit(
-            command, fingerprint, outcome, next_state, next_revision, type(command).__name__
+            command,
+            fingerprint,
+            outcome,
+            next_state,
+            next_revision,
+            type(command).__name__,
+            next_deadline,
         )
         if not committed.accepted:
             return committed
-        self._adopted = StoredTable(next_state, next_revision)
+        self._adopted = StoredTable(next_state, next_revision, next_deadline)
         await self._notify(command, committed, next_state)
         return committed
 
@@ -371,6 +413,8 @@ class TableActor:
                 if command.kind in (LobbyKind.OPEN, LobbyKind.CLOSE)
                 else command.caller.actor_id == command.account_id
             )
+        elif isinstance(command, TimeoutCommand):
+            authorized = command.caller.is_admin
         elif isinstance(command, FundingCommand):
             authorized = (
                 command.caller.actor_id == command.account_id
@@ -406,6 +450,7 @@ class TableActor:
         state: TableState,
         new_revision: int,
         event_type: str | None,
+        deadline: ActionDeadline | None = None,
     ) -> CommandOutcome:
         return await self._store.commit(
             CommitRequest(
@@ -421,7 +466,25 @@ class TableActor:
                     command if outcome.accepted and isinstance(command, FundingCommand) else None
                 ),
                 lobby=(command if outcome.accepted and isinstance(command, LobbyCommand) else None),
+                deadline=deadline if outcome.accepted else self._adopted.deadline,
             )
+        )
+
+    def _deadline_for(self, state: TableState, revision: int) -> ActionDeadline | None:
+        hand = state.active_hand
+        if hand is None or hand.current_actor_seat is None:
+            return None
+        player = next(item for item in hand.players if item.seat == hand.current_actor_seat)
+        token = uuid5(
+            NAMESPACE_URL,
+            f"{self.table_id}:{revision}:{hand.hand_sequence}:{player.player_id}",
+        )
+        return ActionDeadline(
+            token,
+            datetime.now(UTC) + timedelta(seconds=self._action_timeout_seconds),
+            hand.hand_id,
+            hand.hand_sequence,
+            player.player_id,
         )
 
     async def _notify(

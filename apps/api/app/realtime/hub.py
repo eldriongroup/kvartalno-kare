@@ -117,6 +117,12 @@ class ConnectionHub:
             *(self.unregister(table_id, connection) for table_id, connection in entries)
         )
 
+    def has_actor(self, table_id: str, actor_id: str) -> bool:
+        return any(
+            connection.caller.actor_id == actor_id
+            for connection in self._connections.get(table_id, ())
+        )
+
     async def _writer(self, table_id: str, connection: LiveConnection) -> None:
         try:
             while True:
