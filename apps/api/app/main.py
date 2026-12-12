@@ -47,7 +47,12 @@ def _settings_from_environment() -> MultiplayerSettings:
         ).split(",")
         if item.strip()
     )
-    return MultiplayerSettings(enabled=enabled, environment=environment, allowed_origins=origins)
+    return MultiplayerSettings(
+        enabled=enabled,
+        environment=environment,
+        allowed_origins=origins,
+        database_url=os.getenv("DATABASE_URL"),
+    )
 
 
 def create_app(
@@ -68,6 +73,8 @@ def create_app(
             ),
             session_ttl_seconds=int(os.getenv("AUTH_SESSION_TTL_SECONDS", "3600")),
             invitation_ttl_seconds=int(os.getenv("AUTH_INVITATION_TTL_SECONDS", "86400")),
+            minimum_buy_in=int(os.getenv("POKER_MINIMUM_BUY_IN", "20")),
+            maximum_buy_in=int(os.getenv("POKER_MAXIMUM_BUY_IN", "100")),
         )
 
     @asynccontextmanager

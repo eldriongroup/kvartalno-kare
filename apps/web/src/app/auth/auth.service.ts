@@ -43,6 +43,26 @@ export class AuthService {
     return ((await response.json()) as { ticket: string }).ticket;
   }
 
+  async walletBalance(): Promise<number> {
+    const response = await this.authorized('/auth/wallet', { method: 'GET' });
+    if (!response.ok) throw new Error('Wallet unavailable');
+    return ((await response.json()) as { balance: number }).balance;
+  }
+
+  async creditWallet(username: string, amount: number, reason: string): Promise<number> {
+    const response = await this.authorized('/auth/wallet/credits', { method: 'POST', body: JSON.stringify({ username, amount, reason, operation_id: crypto.randomUUID() }) });
+    if (!response.ok) throw new Error(((await response.json()) as { detail?: string }).detail ?? 'Credit failed');
+    return ((await response.json()) as { balance: number }).balance;
+  }
+
+  async moveTableFunds(action: 'buy-in' | 'top-up' | 'cash-out', amount?: number): Promise<void> {
+    const response = await this.authorized(`/auth/table-funds/${action}`, {
+      method: 'POST',
+      body: JSON.stringify({ table_id: 'demo', operation_id: crypto.randomUUID(), ...(amount === undefined ? {} : { amount }) }),
+    });
+    if (!response.ok) throw new Error(((await response.json()) as { detail?: string }).detail ?? 'Wallet operation failed');
+  }
+
   private authorized(url: string, init: RequestInit): Promise<Response> {
     const token = this.accessToken();
     if (!token) return Promise.resolve(new Response(null, { status: 401 }));

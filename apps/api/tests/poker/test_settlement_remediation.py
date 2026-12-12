@@ -25,9 +25,7 @@ DECK = standard_deck()
 
 def test_fold_settlement_separates_twenty_pot_from_ninety_refund() -> None:
     state = start_hand(
-        TableState(
-            (SeatedPlayer(PlayerId("A"), 1, 100), SeatedPlayer(PlayerId("B"), 5, 100))
-        ),
+        TableState((SeatedPlayer(PlayerId("A"), 1, 100), SeatedPlayer(PlayerId("B"), 5, 100))),
         hand_id=HandId("fold-refund"),
         hand_sequence=1,
         dealer_seat=1,
@@ -101,9 +99,7 @@ def test_folded_singleton_refund_tier_is_rejected() -> None:
 def test_repeated_direct_settlement_rejects_without_changing_stacks() -> None:
     # Complete a minimal fold hand, then prove the internal settlement boundary is one-shot.
     state = start_hand(
-        TableState(
-            (SeatedPlayer(PlayerId("A"), 1, 100), SeatedPlayer(PlayerId("B"), 2, 100))
-        ),
+        TableState((SeatedPlayer(PlayerId("A"), 1, 100), SeatedPlayer(PlayerId("B"), 2, 100))),
         hand_id=HandId("once"),
         hand_sequence=1,
         dealer_seat=1,

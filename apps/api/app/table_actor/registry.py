@@ -25,9 +25,7 @@ class TableActorRegistry:
         async with self._lock:
             if table_id in self._actors:
                 raise DuplicateTableOwnerError("table already has a live actor")
-            actor = await TableActor.create(
-                table_id, self._store, initial_state, **kwargs
-            )
+            actor = await TableActor.create(table_id, self._store, initial_state, **kwargs)
             await actor.start()
             self._actors[table_id] = actor
             return actor

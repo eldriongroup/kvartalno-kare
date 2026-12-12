@@ -6,11 +6,15 @@ from .model import (
     CallerContext,
     CommandOutcome,
     CommittedEvent,
+    FundingCommand,
+    FundingKind,
     OutcomeCode,
     PlayerActionCommand,
+    SeatSyncCommand,
     StartHandCommand,
     TableSnapshot,
 )
+from .postgres_store import PostgreSQLTableCommandStore
 from .registry import DuplicateTableOwnerError, TableActorRegistry
 from .store import (
     InMemoryTableCommandStore,
@@ -27,9 +31,13 @@ __all__ = [
     "CommandOutcome",
     "CommittedEvent",
     "DuplicateTableOwnerError",
+    "FundingCommand",
+    "FundingKind",
     "InMemoryTableCommandStore",
     "OutcomeCode",
     "PlayerActionCommand",
+    "SeatSyncCommand",
+    "PostgreSQLTableCommandStore",
     "StartHandCommand",
     "StoreAmbiguousError",
     "StoreCommitError",

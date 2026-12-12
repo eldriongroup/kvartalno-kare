@@ -9,6 +9,7 @@
     @if (facade.pending() && facade.connection() === 'ready') { <button type="button" (click)="facade.retryPending()">Retry pending</button> }
     @if (facade.capabilities().can_start_hand) { <button type="button" data-testid="start-hand" [disabled]="facade.controlsDisabled()" (click)="facade.startHand()">Start hand</button> }
     @if (facade.capabilities().can_advance_hand) { <button type="button" data-testid="advance-hand" [disabled]="facade.controlsDisabled()" (click)="facade.advanceHand()">Advance hand</button> }
+    @if (auth.authenticated() && (!table.phase || table.phase === 'complete')) { <label>Chips <input type="number" min="1" [value]="fundsAmount()" (input)="fundsAmount.set(+$any($event.target).value)" /></label><button type="button" (click)="moveFunds('buy-in')">Buy in</button><button type="button" (click)="moveFunds('top-up')">Top up</button><button type="button" (click)="moveFunds('cash-out')">Cash out</button>@if (fundsMessage()) { <span>{{ fundsMessage() }}</span> } }
     @if (facade.error()) { <span class="error" role="alert">{{ facade.error() }}</span> }
   </div>
   <app-table [state]="table" [actionsDisabled]="facade.controlsDisabled()" [preview]="false" (actionSelected)="act($event)" />

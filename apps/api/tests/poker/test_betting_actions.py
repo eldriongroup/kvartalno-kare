@@ -59,18 +59,14 @@ def incomplete_opening(second_stack: int = 100) -> TableState:
 def test_t18_wsop_incomplete_opening_boundaries() -> None:
     opened = incomplete_opening()
     assert opened.active_hand is not None
-    legal = legal_actions(
-        opened, hand_id=HandId("t18"), hand_sequence=1, player_id=PlayerId("B")
-    )
+    legal = legal_actions(opened, hand_id=HandId("t18"), hand_sequence=1, player_id=PlayerId("B"))
     assert legal.call_amount == 4 and legal.min_raise_to == 14
     for target in (10, 13):
         with pytest.raises(InvalidActionAmountError):
             act(opened, ActionKind.RAISE_TO, target)
     raised = act(opened, ActionKind.RAISE_TO, 14)
     assert raised.active_hand is not None
-    legal_d = legal_actions(
-        raised, hand_id=HandId("t18"), hand_sequence=1, player_id=PlayerId("D")
-    )
+    legal_d = legal_actions(raised, hand_id=HandId("t18"), hand_sequence=1, player_id=PlayerId("D"))
     assert legal_d.min_raise_to == 24
 
 
@@ -84,9 +80,7 @@ def test_t18_exact_short_all_in_does_not_reduce_increment() -> None:
 @pytest.mark.parametrize("invalid", [-1, 1.5, True])
 def test_raise_amount_rejects_negative_fractional_and_boolean_values(invalid: object) -> None:
     state = start_hand(
-        TableState(
-            (SeatedPlayer(PlayerId("A"), 1, 100), SeatedPlayer(PlayerId("B"), 2, 100))
-        ),
+        TableState((SeatedPlayer(PlayerId("A"), 1, 100), SeatedPlayer(PlayerId("B"), 2, 100))),
         hand_id=HandId("amount"),
         hand_sequence=1,
         dealer_seat=1,
@@ -100,9 +94,7 @@ def test_raise_amount_rejects_negative_fractional_and_boolean_values(invalid: ob
 
 def test_legal_query_and_transition_agree_for_every_advertised_action() -> None:
     state = start_hand(
-        TableState(
-            tuple(SeatedPlayer(PlayerId(f"p{seat}"), seat, 100) for seat in (1, 2, 3))
-        ),
+        TableState(tuple(SeatedPlayer(PlayerId(f"p{seat}"), seat, 100) for seat in (1, 2, 3))),
         hand_id=HandId("contract"),
         hand_sequence=1,
         dealer_seat=1,

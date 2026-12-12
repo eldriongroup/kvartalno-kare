@@ -5,7 +5,7 @@ from enum import Enum
 from typing import TypeAlias
 from uuid import UUID
 
-from app.poker import HandId, PlayerAction, PlayerId, PublicTableState, TableState
+from app.poker import HandId, PlayerAction, PlayerId, PublicTableState, SeatedPlayer, TableState
 
 TableId = str
 ActorId = str
@@ -49,7 +49,39 @@ class BetweenHandsCommand:
     expected_revision: int
 
 
-TableCommand: TypeAlias = StartHandCommand | PlayerActionCommand | BetweenHandsCommand
+@dataclass(frozen=True, slots=True)
+class SeatSyncCommand:
+    table_id: TableId
+    command_id: UUID
+    caller: CallerContext
+    expected_revision: int
+    seats: tuple[SeatedPlayer, ...]
+
+
+class FundingKind(str, Enum):
+    BUY_IN = "buy_in"
+    TOP_UP = "top_up"
+    CASH_OUT = "cash_out"
+
+
+@dataclass(frozen=True, slots=True)
+class FundingCommand:
+    table_id: TableId
+    command_id: UUID
+    caller: CallerContext
+    expected_revision: int
+    kind: FundingKind
+    account_id: str
+    player_id: PlayerId
+    seat: int
+    amount: int | None
+    minimum_buy_in: int
+    maximum_buy_in: int
+
+
+TableCommand: TypeAlias = (
+    StartHandCommand | PlayerActionCommand | BetweenHandsCommand | SeatSyncCommand | FundingCommand
+)
 
 
 class OutcomeCode(str, Enum):
@@ -73,6 +105,8 @@ class CommandOutcome:
     resync_required: bool = False
     message: str | None = None
     submission_sequence: int | None = None
+    wallet_balance: int | None = None
+    stack: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,3 +150,4 @@ class CommitRequest:
     new_revision: int
     state: TableState
     event_type: str | None
+    funding: FundingCommand | None = None

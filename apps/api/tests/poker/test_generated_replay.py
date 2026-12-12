@@ -29,11 +29,7 @@ def initial_for(player_count: int) -> tuple[TableState, int]:
         stacks[seats[0]] = 3  # short small blind
         stacks[seats[1]] = 7  # short big blind
     return (
-        TableState(
-            tuple(
-                SeatedPlayer(PlayerId(f"p{seat}"), seat, stacks[seat]) for seat in seats
-            )
-        ),
+        TableState(tuple(SeatedPlayer(PlayerId(f"p{seat}"), seat, stacks[seat]) for seat in seats)),
         dealer,
     )
 
@@ -125,9 +121,7 @@ def replay(
 
 @pytest.mark.parametrize("player_count", range(2, 9))
 @pytest.mark.parametrize("seed", [17, 83, 419])
-def test_recorded_generated_commands_replay_identically(
-    player_count: int, seed: int
-) -> None:
+def test_recorded_generated_commands_replay_identically(player_count: int, seed: int) -> None:
     initial, dealer = initial_for(player_count)
     result, commands = record(initial, dealer, seed + player_count)
     repeated = replay(initial, dealer, commands, seed + player_count)

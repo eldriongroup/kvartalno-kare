@@ -14,8 +14,25 @@ def test_authenticated_ticket_and_logout_close_active_socket(tmp_path: Path) -> 
     database_url = f"sqlite:///{tmp_path / 'api.db'}"
     setup = AuthService(database_url)
     Base.metadata.create_all(setup.engine)
-    setup.bootstrap_admin("admin", "correct horse battery")
+    account = setup.bootstrap_admin("admin", "correct horse battery")
+    _, admin = setup.login("admin", "correct horse battery")
     setup.seat_account("admin", "demo", "player-a", 1)
+    setup.admin_credit(
+        admin,
+        account_id=account.id,
+        amount=20,
+        reason="test funding",
+        operation_id="credit",
+    )
+    setup.buy_in(
+        admin,
+        table_id="demo",
+        amount=20,
+        operation_id="buy-in",
+        minimum=20,
+        maximum=100,
+        between_hands=True,
+    )
     setup.close()
     app = create_app(
         MultiplayerSettings(enabled=True, allowed_origins=("http://localhost:4200",)),

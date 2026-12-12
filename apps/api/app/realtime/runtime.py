@@ -1,15 +1,23 @@
 """Local-only multiplayer runtime owned by the FastAPI lifespan."""
 
+import asyncio
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import uuid4
+
+from sqlalchemy import create_engine, select, text
 
 from app.auth import Identity
+from app.auth.models import FundedTableSeat
+from app.auth.service import normalize_database_url
 from app.poker import HandId, PlayerId, SeatedPlayer, TableState, standard_deck
 from app.table_actor import (
     CallerContext,
     CommittedEvent,
     InMemoryTableCommandStore,
+    PostgreSQLTableCommandStore,
+    SeatSyncCommand,
     TableActor,
     TableActorRegistry,
 )
@@ -29,10 +37,12 @@ class MultiplayerSettings:
     commands_per_second: int = 20
     outbound_queue_size: int = 32
     ticket_file: str | None = None
+    database_url: str | None = None
+    local_funding_database_url: str | None = None
 
     def validate(self) -> None:
-        if self.enabled and self.environment == "production":
-            raise RuntimeError("local multiplayer cannot be enabled in production")
+        if self.enabled and self.environment == "production" and self.database_url is None:
+            raise RuntimeError("production multiplayer requires durable PostgreSQL")
 
 
 class LocalMultiplayerRuntime:
@@ -46,7 +56,11 @@ class LocalMultiplayerRuntime:
         settings.validate()
         self.settings = settings
         self.tickets = LocalTicketResolver()
-        self.store = InMemoryTableCommandStore()
+        self.store = (
+            PostgreSQLTableCommandStore(settings.database_url)
+            if settings.database_url is not None
+            else InMemoryTableCommandStore()
+        )
         self.registry = TableActorRegistry(self.store)
         self.hub = ConnectionHub(outbound_size=settings.outbound_queue_size)
         self.actor: TableActor | None = None
@@ -56,16 +70,41 @@ class LocalMultiplayerRuntime:
     async def start(self) -> None:
         if not self.settings.enabled:
             return
-        state = TableState(
-            (
+        seats: tuple[SeatedPlayer, ...]
+        funding_url = self.settings.database_url or self.settings.local_funding_database_url
+        if funding_url is None:
+            seats = (
                 SeatedPlayer(PlayerId("player-a"), 1, 100),
                 SeatedPlayer(PlayerId("player-b"), 5, 100),
             )
-        )
+        else:
+            engine = create_engine(normalize_database_url(funding_url))
+            try:
+                with engine.connect() as db:
+                    funded = db.execute(
+                        select(
+                            FundedTableSeat.player_id,
+                            FundedTableSeat.seat,
+                            FundedTableSeat.stack,
+                        ).where(FundedTableSeat.table_id == self.settings.demo_table_id)
+                    ).all()
+                    seats = tuple(
+                        SeatedPlayer(PlayerId(player_id), seat, stack)
+                        for player_id, seat, stack in funded
+                    )
+            finally:
+                engine.dispose()
+        state = TableState(seats)
 
         async def notifier(_event: CommittedEvent) -> None:
             actor = self.actor
             if actor is not None:
+                if (
+                    self.settings.database_url is None
+                    and self.settings.local_funding_database_url is not None
+                ):
+                    snapshot = await actor.snapshot()
+                    await asyncio.to_thread(self._persist_local_stacks, snapshot.projection.seats)
                 await self.hub.broadcast_latest(self.settings.demo_table_id, actor)
 
         sources: dict[str, object] = {"notifier": notifier}
@@ -74,6 +113,10 @@ class LocalMultiplayerRuntime:
         if self._hand_id_source is not None:
             sources["hand_id_source"] = self._hand_id_source
         self.actor = await self.registry.create(self.settings.demo_table_id, state, **sources)
+        if self.settings.database_url is not None:
+            adopted = await self.actor.snapshot()
+            if adopted.projection.seats != seats:
+                raise RuntimeError("durable funded seats conflict with authoritative table state")
         if self.settings.ticket_file is not None:
             tickets = {
                 "player-a": await self.issue_admin_ticket(ttl_seconds=300),
@@ -84,6 +127,9 @@ class LocalMultiplayerRuntime:
     async def close(self) -> None:
         await self.hub.close()
         await self.registry.close()
+        close = getattr(self.store, "close", None)
+        if close is not None:
+            close()
         self.actor = None
         if self.settings.ticket_file is not None:
             Path(self.settings.ticket_file).unlink(missing_ok=True)
@@ -137,6 +183,44 @@ class LocalMultiplayerRuntime:
             ttl_seconds=ttl_seconds,
             session_id=identity.session_id,
         )
+
+    async def synchronize_funded_seats(self, seats: tuple[SeatedPlayer, ...]) -> None:
+        if self.actor is None:
+            return
+        snapshot = await self.actor.snapshot()
+        outcome = await self.actor.submit(
+            SeatSyncCommand(
+                table_id=self.settings.demo_table_id,
+                command_id=uuid4(),
+                caller=CallerContext("system:wallet", is_admin=True),
+                expected_revision=snapshot.revision,
+                seats=seats,
+            )
+        )
+        if not outcome.accepted:
+            raise RuntimeError(f"seat synchronization failed: {outcome.code.value}")
+
+    def _persist_local_stacks(self, seats: tuple[SeatedPlayer, ...]) -> None:
+        url = self.settings.local_funding_database_url
+        if url is None:
+            return
+        engine = create_engine(normalize_database_url(url))
+        try:
+            with engine.begin() as db:
+                for seat in seats:
+                    db.execute(
+                        text(
+                            "UPDATE funded_table_seats SET stack=:stack "
+                            "WHERE table_id=:table_id AND player_id=:player_id"
+                        ),
+                        {
+                            "stack": seat.stack,
+                            "table_id": self.settings.demo_table_id,
+                            "player_id": seat.player_id,
+                        },
+                    )
+        finally:
+            engine.dispose()
 
     @staticmethod
     def deterministic_for_tests(settings: MultiplayerSettings) -> "LocalMultiplayerRuntime":

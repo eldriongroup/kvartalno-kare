@@ -63,9 +63,7 @@ def rank(category: HandCategory, *tie_break: int) -> HandRank:
         ("As 2d 3h 4c 5s", rank(HandCategory.STRAIGHT, 5)),
     ],
 )
-def test_every_category_and_exact_tie_break(
-    specification: str, expected: HandRank
-) -> None:
+def test_every_category_and_exact_tie_break(specification: str, expected: HandRank) -> None:
     assert evaluate_five(cards(specification)) == expected
 
 
@@ -119,9 +117,7 @@ def test_ace_does_not_wrap_around_in_a_straight(specification: str) -> None:
         ("7s 7d 7h 7c As Kd 2h", rank(HandCategory.FOUR_OF_A_KIND, 7, 14)),
     ],
 )
-def test_best_five_handles_required_selection_cases(
-    specification: str, expected: HandRank
-) -> None:
+def test_best_five_handles_required_selection_cases(specification: str, expected: HandRank) -> None:
     assert evaluate_best(cards(specification)) == expected
 
 
@@ -142,9 +138,7 @@ def test_five_card_evaluation_requires_exactly_five(specification: str) -> None:
         evaluate_five(cards(specification))
 
 
-@pytest.mark.parametrize(
-    "specification", ["As Ks Qh Jc", "As Ks Qh Jc Ts 9d 8h 7c"]
-)
+@pytest.mark.parametrize("specification", ["As Ks Qh Jc", "As Ks Qh Jc Ts 9d 8h 7c"])
 def test_best_evaluation_requires_five_to_seven_cards(specification: str) -> None:
     with pytest.raises(InvalidCardCollectionError):
         evaluate_best(cards(specification))

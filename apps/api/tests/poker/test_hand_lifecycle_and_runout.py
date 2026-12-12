@@ -98,9 +98,7 @@ def test_t19_only_funded_player_runs_out_unless_a_contested_call_is_owed() -> No
     owes = begin({1: 100, 5: 7}, dealer=1, hand_id="owes")
     assert owes.active_hand is not None
     actor = next(player for player in owes.active_hand.players if player.seat == 1)
-    legal = legal_actions(
-        owes, hand_id=HandId("owes"), hand_sequence=1, player_id=actor.player_id
-    )
+    legal = legal_actions(owes, hand_id=HandId("owes"), hand_sequence=1, player_id=actor.player_id)
     assert legal.call_amount == 2
 
 
@@ -132,7 +130,5 @@ def test_complete_legal_all_in_hand_builds_side_pots_and_refund() -> None:
     state = act(state, ActionKind.FOLD)
     assert state.completed_hand is not None
     assert [pot.amount for pot in state.completed_hand.pots] == [40, 120, 100]
-    assert [(item.player_id, item.amount) for item in state.completed_hand.refunds] == [
-        ("p3", 50)
-    ]
+    assert [(item.player_id, item.amount) for item in state.completed_hand.refunds] == [("p3", 50)]
     assert sum(seat.stack for seat in state.seats) == 450

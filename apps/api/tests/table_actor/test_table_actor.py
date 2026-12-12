@@ -36,9 +36,7 @@ def run(awaitable: Coroutine[Any, Any, T]) -> T:
 
 
 def initial() -> TableState:
-    return TableState(
-        (SeatedPlayer(PlayerId("A"), 1, 100), SeatedPlayer(PlayerId("B"), 5, 100))
-    )
+    return TableState((SeatedPlayer(PlayerId("A"), 1, 100), SeatedPlayer(PlayerId("B"), 5, 100)))
 
 
 def start_command(revision: int = 0, command_id: UUID | None = None) -> StartHandCommand:
@@ -380,9 +378,7 @@ def test_next_hand_uses_explicit_sequence_two() -> None:
                 action_from_snapshot(snapshot, 1, PlayerAction(ActionKind.FOLD))
             )
             assert folded.accepted and folded.revision == 2
-            assert (
-                await actor.submit(BetweenHandsCommand("table", uuid4(), ADMIN, 2))
-            ).accepted
+            assert (await actor.submit(BetweenHandsCommand("table", uuid4(), ADMIN, 2))).accepted
             second = StartHandCommand("table", uuid4(), ADMIN, 3, 5, 5, 10)
             assert (await actor.submit(second)).accepted
             current = await actor.snapshot()
@@ -419,9 +415,7 @@ def test_stale_hand_identity_and_illegal_action_do_not_mutate() -> None:
         try:
             await actor.submit(start_command())
             snapshot = await actor.snapshot()
-            command = action_from_snapshot(
-                snapshot, 1, PlayerAction(ActionKind.CHECK)
-            )
+            command = action_from_snapshot(snapshot, 1, PlayerAction(ActionKind.CHECK))
             stale_identity = PlayerActionCommand(
                 command.table_id,
                 uuid4(),
@@ -432,9 +426,7 @@ def test_stale_hand_identity_and_illegal_action_do_not_mutate() -> None:
                 command.hand_sequence,
                 PlayerAction(ActionKind.CALL),
             )
-            assert (
-                await actor.submit(stale_identity)
-            ).code is OutcomeCode.DOMAIN_REJECTED
+            assert (await actor.submit(stale_identity)).code is OutcomeCode.DOMAIN_REJECTED
             assert (await actor.submit(command)).code is OutcomeCode.DOMAIN_REJECTED
             assert (await actor.snapshot()).revision == 1
         finally:

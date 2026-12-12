@@ -3,6 +3,8 @@
     <p class="eyebrow">Private table · virtual chips</p>
     <h1 id="app-title">Kvartalno Kare</h1>
     <p class="intro">A familiar table for the neighbourhood crew, now with a clean digital lobby.</p>
+    @if (wallet() !== null) { <p data-testid="wallet-balance">Wallet: {{ wallet() }} chips</p> }
+    @if (auth.authenticated()) { <label>Buy-in chips <input type="number" min="1" [value]="buyInAmount()" (input)="buyInAmount.set(+$any($event.target).value)" /></label><button type="button" (click)="buyIn()">Buy in</button>@if (walletMessage()) { <p>{{ walletMessage() }}</p> }<a routerLink="/play">Enter funded table</a> }
 
     <div class="status-grid" aria-label="Service status">
       <article class="status-card">
