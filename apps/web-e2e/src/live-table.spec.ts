@@ -1,30 +1,17 @@
-import { readFile, rm } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { workspaceRoot } from '@nx/devkit';
-
-const ticketFile = `${workspaceRoot}/apps/web-e2e/.local-tickets.json`;
-
-async function tickets(): Promise<Record<string, string>> {
-  await expect.poll(async () => {
-    try { return (await readFile(ticketFile, 'utf8')).length; } catch { return 0; }
-  }).toBeGreaterThan(10);
-  const result = JSON.parse(await readFile(ticketFile, 'utf8')) as Record<string, string>;
-  await rm(ticketFile, { force: true });
-  return result;
-}
 
 test('two browser contexts play a complete hand and start the next hand', async ({ browser }) => {
   test.setTimeout(60_000);
-  const issued = await tickets();
   const contextA = await browser.newContext();
   const contextB = await browser.newContext();
   const playerA = await contextA.newPage();
   const playerB = await contextB.newPage();
   try {
-    for (const [page, ticket] of [[playerA, issued['player-a']], [playerB, issued['player-b']]] as const) {
-      await page.goto('/table');
-      await page.getByLabel('Gameplay ticket').fill(ticket);
-      await page.getByRole('button', { name: 'Connect' }).click();
+    for (const [page, username, password] of [[playerA, 'admin', 'admin test passphrase'], [playerB, 'player', 'player test passphrase']] as const) {
+      await page.goto('/login');
+      await page.getByLabel('Username').fill(username);
+      await page.getByLabel('Password').fill(password);
+      await page.getByRole('button', { name: 'Continue' }).click();
       await expect(page.getByTestId('connection-state')).toContainText('ready');
       await expect(page.locator('[data-seat-status="occupied"]')).toHaveCount(2);
     }

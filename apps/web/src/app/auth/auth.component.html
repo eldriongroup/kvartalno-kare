@@ -1,0 +1,6 @@
+<main class="auth"><a routerLink="/lobby">← Lobby</a><form (submit)="$event.preventDefault(); submit()">
+  <h1>{{ mode === 'login' ? 'Login' : mode === 'redeem' ? 'Accept invitation' : 'Recover account' }}</h1>
+  @if (mode !== 'recover') { <label>Username <input autocomplete="username" [value]="username()" (input)="username.set($any($event.target).value)" /></label> }
+  <label>Password <input type="password" [attr.autocomplete]="mode === 'login' ? 'current-password' : 'new-password'" [value]="password()" (input)="password.set($any($event.target).value)" /></label>
+  <button type="submit">Continue</button>@if (error()) { <p role="alert">{{ error() }}</p> }
+</form></main>

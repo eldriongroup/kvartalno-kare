@@ -1,6 +1,7 @@
 """Bounded per-connection WebSocket writers and viewer-specific snapshot fanout."""
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from fastapi import WebSocket
@@ -17,6 +18,7 @@ class LiveConnection:
     queue: asyncio.Queue[dict[str, object]]
     writer: asyncio.Task[None]
     latest_snapshot_revision: int = -1
+    session_id: str | None = None
 
 
 class ConnectionHub:
@@ -25,18 +27,27 @@ class ConnectionHub:
         *,
         outbound_size: int = 32,
         send_timeout: float = 1.0,
+        session_validator: Callable[[str], bool] | None = None,
     ) -> None:
         self._connections: dict[str, set[LiveConnection]] = {}
         self._outbound_size = outbound_size
         self._send_timeout = send_timeout
+        self._session_validator = session_validator
+
+    def set_session_validator(self, validator: Callable[[str], bool]) -> None:
+        self._session_validator = validator
 
     async def register(
-        self, table_id: str, websocket: WebSocket, caller: CallerContext
+        self,
+        table_id: str,
+        websocket: WebSocket,
+        caller: CallerContext,
+        session_id: str | None = None,
     ) -> LiveConnection:
         queue: asyncio.Queue[dict[str, object]] = asyncio.Queue(self._outbound_size)
         placeholder = asyncio.current_task()
         assert placeholder is not None
-        connection = LiveConnection(websocket, caller, queue, placeholder)
+        connection = LiveConnection(websocket, caller, queue, placeholder, session_id=session_id)
         connection.writer = asyncio.create_task(
             self._writer(table_id, connection), name=f"ws-writer:{table_id}:{caller.actor_id}"
         )
@@ -71,6 +82,13 @@ class ConnectionHub:
 
     async def broadcast_latest(self, table_id: str, actor: TableActor) -> None:
         for connection in tuple(self._connections.get(table_id, ())):
+            if (
+                connection.session_id is not None
+                and self._session_validator is not None
+                and not self._session_validator(connection.session_id)
+            ):
+                await self.unregister(table_id, connection)
+                continue
             snapshot = await actor.snapshot(viewer_id=connection.caller.player_id)
             self.enqueue_snapshot(
                 connection,
@@ -83,6 +101,17 @@ class ConnectionHub:
             (table_id, connection)
             for table_id, connections in self._connections.items()
             for connection in tuple(connections)
+        ]
+        await asyncio.gather(
+            *(self.unregister(table_id, connection) for table_id, connection in entries)
+        )
+
+    async def disconnect_actor(self, actor_id: str) -> None:
+        entries = [
+            (table_id, connection)
+            for table_id, connections in self._connections.items()
+            for connection in tuple(connections)
+            if connection.caller.actor_id == actor_id
         ]
         await asyncio.gather(
             *(self.unregister(table_id, connection) for table_id, connection in entries)

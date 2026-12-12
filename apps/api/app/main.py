@@ -2,14 +2,17 @@ import asyncio
 import json
 import os
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from time import monotonic
 from typing import Literal
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from app.auth import AuthError, AuthService
+from app.auth.api import AuthSettings, create_auth_router
 from app.realtime.hub import LiveConnection
 from app.realtime.protocol import (
     ProtocolError,
@@ -51,8 +54,21 @@ def create_app(
     settings: MultiplayerSettings | None = None,
     *,
     deterministic_tests: bool = False,
+    auth_settings: AuthSettings | None = None,
 ) -> FastAPI:
     actual_settings = settings or _settings_from_environment()
+    actual_auth = auth_settings
+    if actual_auth is None and os.getenv("DATABASE_URL"):
+        actual_auth = AuthSettings(
+            database_url=os.environ["DATABASE_URL"],
+            allowed_origins=tuple(
+                value.strip()
+                for value in os.getenv("AUTH_ALLOWED_ORIGINS", "http://localhost:4200").split(",")
+                if value.strip()
+            ),
+            session_ttl_seconds=int(os.getenv("AUTH_SESSION_TTL_SECONDS", "3600")),
+            invitation_ttl_seconds=int(os.getenv("AUTH_INVITATION_TTL_SECONDS", "86400")),
+        )
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -62,13 +78,54 @@ def create_app(
             else LocalMultiplayerRuntime(actual_settings)
         )
         application.state.multiplayer = runtime
+        auth = None
+        if actual_auth is not None:
+            auth = AuthService(
+                actual_auth.database_url,
+                session_ttl=actual_auth.session_ttl_seconds,
+                invite_ttl=actual_auth.invitation_ttl_seconds,
+            )
+            application.state.auth = auth
+            runtime.hub.set_session_validator(auth.session_is_valid)
         await runtime.start()
         try:
             yield
         finally:
             await runtime.close()
+            if auth is not None:
+                auth.close()
 
     application = FastAPI(title="Kvartalno Kare API", version="0.1.0", lifespan=lifespan)
+    if actual_auth is not None:
+        if any(
+            not origin.startswith("https://")
+            and not origin.startswith("http://localhost")
+            and not origin.startswith("http://127.0.0.1")
+            for origin in actual_auth.allowed_origins
+        ):
+            raise RuntimeError("non-loopback authentication origins require HTTPS")
+        application.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(actual_auth.allowed_origins),
+            allow_credentials=False,
+            allow_methods=["GET", "POST"],
+            allow_headers=["Authorization", "Content-Type"],
+        )
+        application.include_router(create_auth_router(actual_auth))
+
+        @application.middleware("http")
+        async def require_secure_auth(
+            request: Request, call_next: Callable[[Request], Awaitable[Response]]
+        ) -> Response:
+            client_host = request.client.host if request.client else ""
+            forwarded = request.headers.get("x-forwarded-proto", request.url.scheme)
+            if (
+                request.url.path.startswith("/auth/")
+                and client_host not in ("127.0.0.1", "::1", "localhost", "testclient")
+                and forwarded != "https"
+            ):
+                return Response(status_code=400)
+            return await call_next(request)
 
     @application.get("/health", response_model=HealthResponse)
     async def health() -> HealthResponse:
@@ -95,13 +152,31 @@ def create_app(
             await websocket.close(code=4403)
             return
         ticket = websocket.query_params.get("ticket")
-        caller = None if ticket is None else await runtime.consume_ticket(table_id, ticket)
+        grant = None if ticket is None else await runtime.consume_ticket_grant(table_id, ticket)
+        caller = None if grant is None else grant.caller
+        if grant is not None and grant.session_id is not None:
+            assert caller is not None
+            auth: AuthService | None = getattr(websocket.app.state, "auth", None)
+            membership = None
+            if auth is not None:
+                try:
+                    identity = auth.identity_for_session(grant.session_id)
+                    membership = auth.membership(identity, table_id)
+                except AuthError:
+                    pass
+            if membership is None or membership.player_id != caller.player_id:
+                caller = None
         if caller is None or runtime.actor is None:
             await websocket.close(code=4401)
             return
 
         await websocket.accept()
-        connection: LiveConnection = await runtime.hub.register(table_id, websocket, caller)
+        connection: LiveConnection = await runtime.hub.register(
+            table_id,
+            websocket,
+            caller,
+            None if grant is None else grant.session_id,
+        )
         initial = await runtime.actor.snapshot(viewer_id=caller.player_id)
         runtime.hub.enqueue_snapshot(
             connection,
@@ -112,6 +187,18 @@ def create_app(
         try:
             while True:
                 raw = await websocket.receive_text()
+                if grant is not None and grant.session_id is not None:
+                    auth_service: AuthService | None = getattr(websocket.app.state, "auth", None)
+                    membership = None
+                    if auth_service is not None:
+                        try:
+                            identity = auth_service.identity_for_session(grant.session_id)
+                            membership = auth_service.membership(identity, table_id)
+                        except AuthError:
+                            pass
+                    if membership is None or membership.player_id != caller.player_id:
+                        await websocket.close(code=4401)
+                        return
                 if len(raw.encode("utf-8")) > runtime.settings.max_message_bytes:
                     runtime.hub.enqueue(connection, error_frame("message_too_large"))
                     try:

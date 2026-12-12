@@ -1,8 +1,9 @@
 @if (facade.view(); as table) {
   <div class="live-status"><span data-testid="connection-state">{{ facade.connection() }} · revision {{ facade.revision() }}</span>
+    @if (auth.authenticated()) { <button type="button" (click)="logout()">Logout</button> }
     @if (facade.connection() === 'disconnected' || facade.connection() === 'error') {
       <label>Fresh ticket <input type="password" autocomplete="off" [value]="ticket()" (input)="ticket.set($any($event.target).value)" /></label>
-      <button type="button" (click)="connect()">Reconnect</button>
+      <button type="button" (click)="auth.authenticated() ? connectAuthenticated() : connect()">Reconnect</button>
     }
     <button type="button" (click)="facade.requestSnapshot()">Resync</button>
     @if (facade.pending() && facade.connection() === 'ready') { <button type="button" (click)="facade.retryPending()">Retry pending</button> }
