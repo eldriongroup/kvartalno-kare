@@ -38,13 +38,24 @@ class ConnectionReady(BaseModel):
 
 
 def _settings_from_environment() -> MultiplayerSettings:
-    enabled = os.getenv("POKER_LOCAL_MULTIPLAYER_ENABLED", "0") == "1"
     environment = os.getenv("APP_ENV", "development")
+    enabled_value = os.getenv("POKER_MULTIPLAYER_ENABLED")
+    enabled = (
+        enabled_value == "1"
+        if enabled_value is not None
+        else os.getenv("POKER_LOCAL_MULTIPLAYER_ENABLED", "0") == "1"
+    )
+    database_url = os.getenv("DATABASE_URL")
+    if environment == "production" and (not enabled or not database_url):
+        raise RuntimeError("production requires multiplayer and durable PostgreSQL")
+    origin_default = (
+        "" if environment == "production" else ("http://127.0.0.1:4200,http://localhost:4200")
+    )
     origins = tuple(
         item.strip()
         for item in os.getenv(
             "POKER_LOCAL_ALLOWED_ORIGINS",
-            "http://127.0.0.1:4200,http://localhost:4200",
+            origin_default,
         ).split(",")
         if item.strip()
     )
@@ -52,7 +63,7 @@ def _settings_from_environment() -> MultiplayerSettings:
         enabled=enabled,
         environment=environment,
         allowed_origins=origins,
-        database_url=os.getenv("DATABASE_URL"),
+        database_url=database_url,
         disconnect_grace_seconds=float(os.getenv("POKER_DISCONNECT_GRACE_SECONDS", "120")),
         action_timeout_seconds=float(os.getenv("POKER_ACTION_TIMEOUT_SECONDS", "30")),
     )
@@ -67,11 +78,14 @@ def create_app(
     actual_settings = settings or _settings_from_environment()
     actual_auth = auth_settings
     if actual_auth is None and os.getenv("DATABASE_URL"):
+        auth_origin_default = (
+            "" if actual_settings.environment == "production" else "http://localhost:4200"
+        )
         actual_auth = AuthSettings(
             database_url=os.environ["DATABASE_URL"],
             allowed_origins=tuple(
                 value.strip()
-                for value in os.getenv("AUTH_ALLOWED_ORIGINS", "http://localhost:4200").split(",")
+                for value in os.getenv("AUTH_ALLOWED_ORIGINS", auth_origin_default).split(",")
                 if value.strip()
             ),
             session_ttl_seconds=int(os.getenv("AUTH_SESSION_TTL_SECONDS", "3600")),
@@ -79,6 +93,12 @@ def create_app(
             minimum_buy_in=int(os.getenv("POKER_MINIMUM_BUY_IN", "20")),
             maximum_buy_in=int(os.getenv("POKER_MAXIMUM_BUY_IN", "100")),
         )
+    if actual_settings.environment == "production" and (
+        actual_auth is None
+        or not actual_settings.allowed_origins
+        or not actual_auth.allowed_origins
+    ):
+        raise RuntimeError("production requires exact authentication and WebSocket origins")
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:

@@ -1,0 +1,3 @@
+# Implementation prompt
+Implement Feature 009 using specification.md in this directory. Implementation First, Validation Last.
+Inspect only relevant existing configuration, entry points and settings. Add the minimum Vercel/Render/Supabase deployment configuration and concise runbook. Reuse existing code; do not redesign architecture. Preserve production security and data integrity. Do not deploy, apply database migrations, run full regression/build suites, or perform comprehensive reviews. Run only cheap targeted syntax/configuration checks. Record known blockers for final MVP validation. Keep tool output and final report short. Do not commit, push or merge without approval.

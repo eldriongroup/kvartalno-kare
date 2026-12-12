@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core';
+import { websocketUrl } from '../../core/deployment-config';
 import { ServerFrame, parseServerFrame } from './gameplay.protocol';
 
 export interface GameplaySocketHandlers {
@@ -16,8 +17,7 @@ export class GameplayWebsocketService {
   connect(tableId: string, ticket: string, handlers: GameplaySocketHandlers): void {
     this.disconnect();
     const generation = ++this.generation;
-    const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${scheme}//${location.host}/ws/tables/${encodeURIComponent(tableId)}?ticket=${encodeURIComponent(ticket)}`;
+    const url = `${websocketUrl(`/ws/tables/${encodeURIComponent(tableId)}`)}?ticket=${encodeURIComponent(ticket)}`;
     const socket = new WebSocket(url);
     this.socket = socket;
     socket.onopen = () => { if (generation === this.generation) handlers.open(); };

@@ -56,6 +56,14 @@ class MultiplayerSettings:
     def validate(self) -> None:
         if self.enabled and self.environment == "production" and self.database_url is None:
             raise RuntimeError("production multiplayer requires durable PostgreSQL")
+        if self.environment == "production" and (
+            not self.enabled
+            or not self.allowed_origins
+            or any(not origin.startswith("https://") for origin in self.allowed_origins)
+        ):
+            raise RuntimeError("production multiplayer requires exact HTTPS origins")
+        if self.action_timeout_seconds <= 0 or self.disconnect_grace_seconds <= 0:
+            raise RuntimeError("recovery timeouts must be positive")
 
 
 class LocalMultiplayerRuntime:

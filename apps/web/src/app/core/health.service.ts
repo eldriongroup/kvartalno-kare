@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { inject, Injectable, signal } from '@angular/core';
 import { catchError, finalize, of, tap } from 'rxjs';
+import { apiUrl } from './deployment-config';
 
 export interface HealthResponse {
   status: 'ok';
@@ -16,7 +17,7 @@ export class HealthService {
   check(): void {
     this.state.set('loading');
     this.http
-      .get<HealthResponse>('/health')
+      .get<HealthResponse>(apiUrl('/health'))
       .pipe(
         tap((response) => this.state.set(response.status === 'ok' ? 'healthy' : 'unavailable')),
         catchError(() => {
