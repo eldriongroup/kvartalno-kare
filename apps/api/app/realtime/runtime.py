@@ -4,6 +4,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.auth import Identity
 from app.poker import HandId, PlayerId, SeatedPlayer, TableState, standard_deck
 from app.table_actor import (
     CallerContext,
@@ -15,7 +16,7 @@ from app.table_actor import (
 from app.table_actor.actor import DeckSource, HandIdSource
 
 from .hub import ConnectionHub
-from .tickets import LocalTicketResolver
+from .tickets import LocalTicketResolver, TicketGrant
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,15 +108,35 @@ class LocalMultiplayerRuntime:
         )
 
     async def consume_ticket(self, table_id: str, token: str) -> CallerContext | None:
+        grant = await self.consume_ticket_grant(table_id, token)
+        return None if grant is None else grant.caller
+
+    async def consume_ticket_grant(self, table_id: str, token: str) -> TicketGrant | None:
         if table_id != self.settings.demo_table_id:
             return None
-        caller = await self.tickets.consume(token, table_id)
-        if caller is None or caller.player_id not in (
+        grant = await self.tickets.consume_grant(token, table_id)
+        if grant is None or grant.caller.player_id not in (
             PlayerId("player-a"),
             PlayerId("player-b"),
         ):
             return None
-        return caller
+        return grant
+
+    async def issue_authenticated_ticket(
+        self, identity: Identity, player_id: PlayerId, *, ttl_seconds: float = 30
+    ) -> str:
+        if not self.settings.enabled:
+            raise ValueError("gameplay is disabled")
+        return await self.tickets.issue(
+            self.settings.demo_table_id,
+            CallerContext(
+                identity.account_id,
+                player_id=player_id,
+                is_admin=identity.role == "admin",
+            ),
+            ttl_seconds=ttl_seconds,
+            session_id=identity.session_id,
+        )
 
     @staticmethod
     def deterministic_for_tests(settings: MultiplayerSettings) -> "LocalMultiplayerRuntime":

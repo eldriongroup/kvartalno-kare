@@ -31,3 +31,4 @@ playwright-report/
 blob-report/
 coverage/
 apps/web-e2e/.local-tickets.json
+apps/web-e2e/.auth-e2e.db
