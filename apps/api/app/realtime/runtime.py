@@ -3,6 +3,7 @@
 import asyncio
 import json
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -13,6 +14,7 @@ from app.auth.models import FundedTableSeat
 from app.auth.service import normalize_database_url
 from app.poker import HandId, PlayerId, SeatedPlayer, TableState, standard_deck
 from app.table_actor import (
+    ActionDeadline,
     BetweenHandsCommand,
     CallerContext,
     CommittedEvent,
@@ -26,6 +28,7 @@ from app.table_actor import (
     StartHandCommand,
     TableActor,
     TableActorRegistry,
+    TimeoutCommand,
 )
 from app.table_actor.actor import DeckSource, HandIdSource
 
@@ -47,6 +50,8 @@ class MultiplayerSettings:
     local_funding_database_url: str | None = None
     between_hand_delay_seconds: float = 5
     empty_table_grace_seconds: float = 60
+    disconnect_grace_seconds: float = 120
+    action_timeout_seconds: float = 30
 
     def validate(self) -> None:
         if self.enabled and self.environment == "production" and self.database_url is None:
@@ -75,6 +80,7 @@ class LocalMultiplayerRuntime:
         self._deck_source = deck_source
         self._hand_id_source = hand_id_source
         self._lifecycle_task: asyncio.Task[None] | None = None
+        self._deadline_task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
         if not self.settings.enabled:
@@ -116,8 +122,11 @@ class LocalMultiplayerRuntime:
                     await asyncio.to_thread(self._persist_local_stacks, snapshot.projection.seats)
                 await self.hub.broadcast_latest(self.settings.demo_table_id, actor)
                 self._schedule_lifecycle()
+                await self._schedule_deadline()
+                await self._process_expired_disconnects()
 
         sources: dict[str, object] = {"notifier": notifier}
+        sources["action_timeout_seconds"] = self.settings.action_timeout_seconds
         if self._deck_source is not None:
             sources["deck_source"] = self._deck_source
         if self._hand_id_source is not None:
@@ -128,6 +137,8 @@ class LocalMultiplayerRuntime:
             if adopted.projection.seats != seats:
                 raise RuntimeError("durable funded seats conflict with authoritative table state")
             self._schedule_lifecycle()
+            await self._schedule_deadline()
+            await self._process_expired_disconnects()
         if self.settings.ticket_file is not None:
             tickets = {
                 "player-a": await self.issue_admin_ticket(ttl_seconds=300),
@@ -139,6 +150,9 @@ class LocalMultiplayerRuntime:
         if self._lifecycle_task is not None:
             self._lifecycle_task.cancel()
             await asyncio.gather(self._lifecycle_task, return_exceptions=True)
+        if self._deadline_task is not None:
+            self._deadline_task.cancel()
+            await asyncio.gather(self._deadline_task, return_exceptions=True)
         await self.hub.close()
         await self.registry.close()
         close = getattr(self.store, "close", None)
@@ -147,6 +161,112 @@ class LocalMultiplayerRuntime:
         self.actor = None
         if self.settings.ticket_file is not None:
             Path(self.settings.ticket_file).unlink(missing_ok=True)
+
+    async def _schedule_deadline(self) -> None:
+        if self._deadline_task is not None and self._deadline_task is not asyncio.current_task():
+            self._deadline_task.cancel()
+        actor = self.actor
+        if actor is None:
+            return
+        snapshot = await actor.snapshot()
+        if snapshot.deadline is not None:
+            self._deadline_task = asyncio.create_task(
+                self._expire_deadline(snapshot.revision, snapshot.deadline)
+            )
+
+    async def _expire_deadline(self, revision: int, deadline: ActionDeadline) -> None:
+        delay = max(0.0, (deadline.expires_at - datetime.now(UTC)).total_seconds())
+        await asyncio.sleep(delay)
+        actor = self.actor
+        if actor is None:
+            return
+        await actor.submit(
+            TimeoutCommand(
+                self.settings.demo_table_id,
+                deadline.token,
+                CallerContext("system:deadline", is_admin=True),
+                revision,
+                deadline,
+            )
+        )
+
+    async def player_connected(self, actor_id: str) -> None:
+        if self.settings.database_url is None:
+            return
+        await asyncio.to_thread(self._set_disconnected, actor_id, None)
+
+    async def player_disconnected(self, actor_id: str) -> None:
+        if self.settings.database_url is None or self.hub.has_actor(
+            self.settings.demo_table_id, actor_id
+        ):
+            return
+        now = datetime.now(UTC)
+        await asyncio.to_thread(self._set_disconnected, actor_id, now)
+        asyncio.create_task(self._disconnect_grace(actor_id, now))
+
+    def _set_disconnected(self, actor_id: str, value: datetime | None) -> None:
+        assert self.settings.database_url is not None
+        engine = create_engine(normalize_database_url(self.settings.database_url))
+        try:
+            with engine.begin() as db:
+                db.execute(
+                    text(
+                        "UPDATE funded_table_seats SET disconnected_at=:value "
+                        "WHERE table_id=:table AND account_id=:account"
+                    ),
+                    {"value": value, "table": self.settings.demo_table_id, "account": actor_id},
+                )
+        finally:
+            engine.dispose()
+
+    async def _disconnect_grace(self, actor_id: str, disconnected_at: datetime) -> None:
+        await asyncio.sleep(self.settings.disconnect_grace_seconds)
+        await self._process_expired_disconnects(actor_id, disconnected_at)
+
+    async def _process_expired_disconnects(
+        self, actor_id: str | None = None, disconnected_at: datetime | None = None
+    ) -> None:
+        if self.settings.database_url is None or self.actor is None:
+            return
+        snapshot = await self.actor.snapshot()
+        if snapshot.projection.active_hand is not None:
+            return
+        cutoff = datetime.now(UTC).timestamp() - self.settings.disconnect_grace_seconds
+        engine = create_engine(normalize_database_url(self.settings.database_url))
+        try:
+            with engine.connect() as db:
+                rows = (
+                    db.execute(
+                        text(
+                            "SELECT account_id,disconnected_at FROM funded_table_seats "
+                            "WHERE table_id=:table AND ready AND disconnected_at IS NOT NULL"
+                        ),
+                        {"table": self.settings.demo_table_id},
+                    )
+                    .mappings()
+                    .all()
+                )
+        finally:
+            engine.dispose()
+        for row in rows:
+            value = row["disconnected_at"]
+            if value.timestamp() > cutoff or (
+                actor_id is not None and row["account_id"] != actor_id
+            ):
+                continue
+            if disconnected_at is not None and value != disconnected_at:
+                continue
+            snapshot = await self.actor.snapshot()
+            await self.actor.submit(
+                LobbyCommand(
+                    self.settings.demo_table_id,
+                    uuid5(NAMESPACE_URL, f"disconnect:{row['account_id']}:{value.isoformat()}"),
+                    CallerContext(row["account_id"]),
+                    snapshot.revision,
+                    LobbyKind.SIT_OUT,
+                    account_id=row["account_id"],
+                )
+            )
 
     def _schedule_lifecycle(self) -> None:
         if self.settings.database_url is None:

@@ -11,6 +11,10 @@ export class LiveTableFacade implements OnDestroy {
   private readonly tableId = signal('demo');
   private pendingIdentity: string | null = null;
   private pendingTimeout?: ReturnType<typeof setTimeout>;
+  private reconnectTimeout?: ReturnType<typeof setTimeout>;
+  private ticketProvider?: () => Promise<string>;
+  private reconnectAttempt = 0;
+  private destroyed = false;
 
   readonly connection = signal<ConnectionState>('idle');
   readonly error = signal<string | null>(null);
@@ -20,6 +24,7 @@ export class LiveTableFacade implements OnDestroy {
     return snapshot ? mapSnapshot(snapshot) : null;
   });
   readonly revision = computed(() => this.snapshot()?.payload.revision ?? -1);
+  readonly actionDeadline = computed(() => this.snapshot()?.payload.action_deadline ?? null);
   readonly capabilities = computed(() => this.snapshot()?.payload.capabilities ?? {
     can_start_hand: false, can_advance_hand: false,
   });
@@ -35,11 +40,15 @@ export class LiveTableFacade implements OnDestroy {
       open: () => undefined,
       frame: (frame) => this.receive(frame),
       invalidFrame: () => { this.connection.set('error'); this.error.set('The server sent an invalid frame. Resync required.'); this.requestSnapshot(); },
-      close: () => { this.connection.set('disconnected'); if (this.pending()) this.error.set('Action outcome is unknown. Reconnect with a fresh ticket, resync, then retry it.'); },
+      close: () => { this.connection.set('disconnected'); if (this.pending()) this.error.set('Action outcome is unknown. Reconnecting and resyncing.'); this.scheduleReconnect(); },
     });
   }
 
+  enableReconnect(provider: () => Promise<string>): void { this.ticketProvider = provider; }
+
   disconnect(): void {
+    this.ticketProvider = undefined;
+    if (this.reconnectTimeout) clearTimeout(this.reconnectTimeout);
     this.transport.disconnect();
     this.connection.set('disconnected');
   }
@@ -91,8 +100,10 @@ export class LiveTableFacade implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true;
     this.transport.disconnect();
     if (this.pendingTimeout) clearTimeout(this.pendingTimeout);
+    if (this.reconnectTimeout) clearTimeout(this.reconnectTimeout);
   }
 
   private submit(frame: Record<string, unknown>): void {
@@ -124,6 +135,7 @@ export class LiveTableFacade implements OnDestroy {
     if (this.pendingIdentity && identity !== this.pendingIdentity) this.clearPending();
     if (previous && frame.payload.revision < previous.payload.revision) return;
     this.snapshot.set(frame);
+    this.reconnectAttempt = 0;
     this.connection.set('ready');
     this.error.set(null);
     const pending = this.pending();
@@ -160,5 +172,24 @@ export class LiveTableFacade implements OnDestroy {
   private clearSession(): void {
     this.snapshot.set(null);
     this.clearPending();
+  }
+
+  private scheduleReconnect(): void {
+    if (!this.ticketProvider || this.destroyed || this.reconnectAttempt >= 5 || this.reconnectTimeout) return;
+    const delay = Math.min(8000, 500 * 2 ** this.reconnectAttempt++);
+    this.reconnectTimeout = setTimeout(async () => {
+      this.reconnectTimeout = undefined;
+      if (!this.ticketProvider || this.destroyed) return;
+      try { this.connect(await this.ticketProvider(), this.tableId()); }
+      catch (error) {
+        this.connection.set('error');
+        if (error instanceof Error && error.message === 'invalid_session') {
+          this.ticketProvider = undefined;
+          this.error.set('Session expired. Sign in again.');
+          return;
+        }
+        this.scheduleReconnect();
+      }
+    }, delay);
   }
 }

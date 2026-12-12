@@ -83,7 +83,9 @@ class InMemoryTableCommandStore:
                 request.base_revision + 1,
             ):
                 raise StoreConflictError("new revision is not valid for this commit")
-            self._tables[request.table_id] = StoredTable(request.state, request.new_revision)
+            self._tables[request.table_id] = StoredTable(
+                request.state, request.new_revision, request.deadline
+            )
             self._commands[request.key] = StoredCommand(
                 request.key, request.fingerprint, request.outcome
             )

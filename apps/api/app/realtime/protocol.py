@@ -145,6 +145,15 @@ def snapshot_frame(snapshot: TableSnapshot, *, can_manage_hands: bool = False) -
         "type": "table.snapshot",
         "payload": {
             "revision": snapshot.revision,
+            "action_deadline": (
+                None
+                if snapshot.deadline is None
+                else {
+                    "token": str(snapshot.deadline.token),
+                    "expires_at": snapshot.deadline.expires_at.isoformat(),
+                    "player_id": snapshot.deadline.player_id,
+                }
+            ),
             "table": asdict(snapshot.projection),
             "capabilities": {
                 "can_start_hand": can_manage_hands
