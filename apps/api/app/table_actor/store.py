@@ -3,7 +3,14 @@
 import asyncio
 from typing import Protocol
 
-from .model import CommitRequest, IdempotencyKey, StoredCommand, StoredTable, TableId
+from .model import (
+    CommandOutcome,
+    CommitRequest,
+    IdempotencyKey,
+    StoredCommand,
+    StoredTable,
+    TableId,
+)
 
 
 class StoreError(RuntimeError):
@@ -29,7 +36,7 @@ class TableCommandStore(Protocol):
 
     async def initialize(self, table_id: TableId, table: StoredTable) -> None: ...
 
-    async def commit(self, request: CommitRequest) -> None: ...
+    async def commit(self, request: CommitRequest) -> CommandOutcome: ...
 
 
 class InMemoryTableCommandStore:
@@ -58,7 +65,7 @@ class InMemoryTableCommandStore:
                 raise StoreConflictError("table is already initialized")
             self._tables.setdefault(table_id, table)
 
-    async def commit(self, request: CommitRequest) -> None:
+    async def commit(self, request: CommitRequest) -> CommandOutcome:
         async with self._lock:
             if self.fail_next_commit:
                 self.fail_next_commit = False
@@ -70,15 +77,13 @@ class InMemoryTableCommandStore:
             if existing is not None:
                 if existing.fingerprint != request.fingerprint:
                     raise StoreConflictError("command identity already has another fingerprint")
-                return
+                return existing.outcome
             if request.new_revision not in (
                 request.base_revision,
                 request.base_revision + 1,
             ):
                 raise StoreConflictError("new revision is not valid for this commit")
-            self._tables[request.table_id] = StoredTable(
-                request.state, request.new_revision
-            )
+            self._tables[request.table_id] = StoredTable(request.state, request.new_revision)
             self._commands[request.key] = StoredCommand(
                 request.key, request.fingerprint, request.outcome
             )
@@ -86,3 +91,4 @@ class InMemoryTableCommandStore:
             if self.ambiguous_next_commit:
                 self.ambiguous_next_commit = False
                 raise StoreAmbiguousError("injected ambiguous commit after durability")
+            return request.outcome

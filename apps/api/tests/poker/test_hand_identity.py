@@ -23,9 +23,7 @@ DECK = standard_deck()
 
 
 def initial() -> TableState:
-    return TableState(
-        (SeatedPlayer(PlayerId("A"), 1, 100), SeatedPlayer(PlayerId("B"), 5, 100))
-    )
+    return TableState((SeatedPlayer(PlayerId("A"), 1, 100), SeatedPlayer(PlayerId("B"), 5, 100)))
 
 
 def start(table: TableState, hand_id: str, sequence: object) -> TableState:

@@ -1,6 +1,7 @@
 """Invitation-only authentication application service."""
 
 import hashlib
+import json
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -13,7 +14,17 @@ from sqlalchemy.engine.url import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from .models import AccessSession, Account, Invitation, TableMembership
+from app.poker import PlayerId, SeatedPlayer
+
+from .models import (
+    AccessSession,
+    Account,
+    FundedTableSeat,
+    Invitation,
+    TableMembership,
+    WalletLedger,
+    WalletOperation,
+)
 
 AVATARS = frozenset({"clubs", "diamonds", "hearts", "spades"})
 
@@ -30,6 +41,22 @@ class Identity:
     username: str
     role: str
     session_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class WalletResult:
+    operation_id: str
+    account_id: str
+    balance: int
+    replayed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class TableFundsResult:
+    operation_id: str
+    wallet_balance: int
+    stack: int
+    replayed: bool = False
 
 
 def _now() -> datetime:
@@ -256,6 +283,336 @@ class AuthService:
             if account is None:
                 raise AuthError("account_not_found")
             return account.id
+
+    def wallet_balance(self, identity: Identity) -> int:
+        with self._sessions() as db:
+            account = db.get(Account, identity.account_id)
+            if account is None:
+                raise AuthError("account_not_found")
+            return account.wallet_balance
+
+    def funded_seats(self, table_id: str) -> tuple[SeatedPlayer, ...]:
+        with self._sessions() as db:
+            rows = db.scalars(
+                select(FundedTableSeat)
+                .where(FundedTableSeat.table_id == table_id)
+                .order_by(FundedTableSeat.seat)
+            ).all()
+            return tuple(SeatedPlayer(PlayerId(row.player_id), row.seat, row.stack) for row in rows)
+
+    def has_funded_seat(self, identity: Identity, table_id: str) -> bool:
+        with self._sessions() as db:
+            return (
+                db.scalar(
+                    select(FundedTableSeat.id).where(
+                        FundedTableSeat.table_id == table_id,
+                        FundedTableSeat.account_id == identity.account_id,
+                    )
+                )
+                is not None
+            )
+
+    def admin_credit(
+        self,
+        admin: Identity,
+        *,
+        account_id: str,
+        amount: int,
+        reason: str,
+        operation_id: str,
+    ) -> WalletResult:
+        if admin.role != "admin":
+            raise AuthError("forbidden")
+        if type(amount) is not int or amount <= 0 or amount > 2**63 - 1:
+            raise AuthError("invalid_amount")
+        reason = reason.strip()
+        if not reason or len(reason) > 500:
+            raise AuthError("invalid_reason")
+        fingerprint = json.dumps(
+            {"type": "admin_credit", "account_id": account_id, "amount": amount, "reason": reason},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        with self._sessions.begin() as db:
+            db.scalar(select(Account).where(Account.id == admin.account_id).with_for_update())
+            existing = db.scalar(
+                select(WalletLedger).where(
+                    WalletLedger.actor_id == admin.account_id,
+                    WalletLedger.operation_id == operation_id,
+                )
+            )
+            if existing is not None:
+                if existing.fingerprint != fingerprint:
+                    raise AuthError("operation_id_reused")
+                return WalletResult(operation_id, existing.account_id, existing.balance_after, True)
+            account = db.scalar(select(Account).where(Account.id == account_id).with_for_update())
+            if account is None:
+                raise AuthError("account_not_found")
+            if account.wallet_balance > 2**63 - 1 - amount:
+                raise AuthError("balance_overflow")
+            account.wallet_balance += amount
+            db.add(
+                WalletLedger(
+                    actor_id=admin.account_id,
+                    account_id=account.id,
+                    operation_id=operation_id,
+                    fingerprint=fingerprint,
+                    operation_type="admin_credit",
+                    amount=amount,
+                    balance_after=account.wallet_balance,
+                    table_id=None,
+                    linked_movement_id=None,
+                    reason=reason,
+                    created_at=_now(),
+                )
+            )
+            return WalletResult(operation_id, account.id, account.wallet_balance)
+
+    def buy_in(
+        self,
+        identity: Identity,
+        *,
+        table_id: str,
+        amount: int,
+        operation_id: str,
+        minimum: int,
+        maximum: int,
+        between_hands: bool,
+    ) -> TableFundsResult:
+        if not between_hands:
+            raise AuthError("hand_in_progress")
+        if type(amount) is not int or not minimum <= amount <= maximum:
+            raise AuthError("invalid_buy_in")
+        fingerprint = self._funds_fingerprint("buy_in", table_id, amount)
+        with self._sessions.begin() as db:
+            account = db.scalar(
+                select(Account).where(Account.id == identity.account_id).with_for_update()
+            )
+            if account is None:
+                raise AuthError("account_not_found")
+            replay = self._funds_replay(db, identity, operation_id, fingerprint)
+            if replay is not None:
+                return replay
+            membership = db.scalar(
+                select(TableMembership).where(
+                    TableMembership.table_id == table_id,
+                    TableMembership.account_id == identity.account_id,
+                )
+            )
+            if membership is None:
+                raise AuthError("not_seated")
+            if (
+                db.scalar(
+                    select(FundedTableSeat).where(
+                        FundedTableSeat.table_id == table_id,
+                        FundedTableSeat.account_id == identity.account_id,
+                    )
+                )
+                is not None
+            ):
+                raise AuthError("already_bought_in")
+            if account.wallet_balance < amount:
+                raise AuthError("insufficient_funds")
+            account.wallet_balance -= amount
+            seat = FundedTableSeat(
+                table_id=table_id,
+                account_id=identity.account_id,
+                player_id=membership.player_id,
+                seat=membership.seat,
+                stack=amount,
+            )
+            db.add(seat)
+            self._record_funds(
+                db,
+                identity,
+                operation_id,
+                fingerprint,
+                "buy_in",
+                amount,
+                account.wallet_balance,
+                table_id,
+            )
+            return TableFundsResult(operation_id, account.wallet_balance, amount)
+
+    def top_up(
+        self,
+        identity: Identity,
+        *,
+        table_id: str,
+        amount: int,
+        operation_id: str,
+        maximum: int,
+        between_hands: bool,
+    ) -> TableFundsResult:
+        if not between_hands:
+            raise AuthError("hand_in_progress")
+        if type(amount) is not int or amount <= 0:
+            raise AuthError("invalid_amount")
+        fingerprint = self._funds_fingerprint("top_up", table_id, amount)
+        with self._sessions.begin() as db:
+            account = db.scalar(
+                select(Account).where(Account.id == identity.account_id).with_for_update()
+            )
+            if account is None:
+                raise AuthError("account_not_found")
+            replay = self._funds_replay(db, identity, operation_id, fingerprint)
+            if replay is not None:
+                return replay
+            seat = db.scalar(
+                select(FundedTableSeat)
+                .where(
+                    FundedTableSeat.table_id == table_id,
+                    FundedTableSeat.account_id == identity.account_id,
+                )
+                .with_for_update()
+            )
+            if seat is None:
+                raise AuthError("not_seated")
+            if seat.stack + amount > maximum:
+                raise AuthError("stack_limit")
+            if account.wallet_balance < amount:
+                raise AuthError("insufficient_funds")
+            account.wallet_balance -= amount
+            seat.stack += amount
+            self._record_funds(
+                db,
+                identity,
+                operation_id,
+                fingerprint,
+                "top_up",
+                amount,
+                account.wallet_balance,
+                table_id,
+            )
+            return TableFundsResult(operation_id, account.wallet_balance, seat.stack)
+
+    def cash_out(
+        self,
+        identity: Identity,
+        *,
+        table_id: str,
+        operation_id: str,
+        between_hands: bool,
+    ) -> TableFundsResult:
+        if not between_hands:
+            raise AuthError("hand_in_progress")
+        fingerprint = self._funds_fingerprint("cash_out", table_id, None)
+        with self._sessions.begin() as db:
+            account = db.scalar(
+                select(Account).where(Account.id == identity.account_id).with_for_update()
+            )
+            if account is None:
+                raise AuthError("account_not_found")
+            replay = self._funds_replay(db, identity, operation_id, fingerprint)
+            if replay is not None:
+                return replay
+            seat = db.scalar(
+                select(FundedTableSeat)
+                .where(
+                    FundedTableSeat.table_id == table_id,
+                    FundedTableSeat.account_id == identity.account_id,
+                )
+                .with_for_update()
+            )
+            if seat is None:
+                raise AuthError("not_seated")
+            amount = seat.stack
+            if account.wallet_balance > 2**63 - 1 - amount:
+                raise AuthError("balance_overflow")
+            account.wallet_balance += amount
+            db.delete(seat)
+            membership = db.scalar(
+                select(TableMembership).where(
+                    TableMembership.table_id == table_id,
+                    TableMembership.account_id == identity.account_id,
+                )
+            )
+            if membership is not None:
+                db.delete(membership)
+            self._record_funds(
+                db,
+                identity,
+                operation_id,
+                fingerprint,
+                "cash_out",
+                amount,
+                account.wallet_balance,
+                table_id,
+                stack=0,
+            )
+            return TableFundsResult(operation_id, account.wallet_balance, 0)
+
+    @staticmethod
+    def _funds_fingerprint(kind: str, table_id: str, amount: int | None) -> str:
+        return json.dumps(
+            {"type": kind, "table_id": table_id, "amount": amount},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+    @staticmethod
+    def _funds_replay(
+        db: Session, identity: Identity, operation_id: str, fingerprint: str
+    ) -> TableFundsResult | None:
+        existing = db.scalar(
+            select(WalletOperation).where(
+                WalletOperation.actor_id == identity.account_id,
+                WalletOperation.operation_id == operation_id,
+            )
+        )
+        if existing is None:
+            return None
+        if existing.fingerprint != fingerprint:
+            raise AuthError("operation_id_reused")
+        return TableFundsResult(operation_id, existing.wallet_balance, existing.stack, True)
+
+    @staticmethod
+    def _record_funds(
+        db: Session,
+        identity: Identity,
+        operation_id: str,
+        fingerprint: str,
+        kind: str,
+        amount: int,
+        balance: int,
+        table_id: str,
+        *,
+        stack: int | None = None,
+    ) -> None:
+        if stack is None:
+            seat = db.scalar(
+                select(FundedTableSeat).where(
+                    FundedTableSeat.table_id == table_id,
+                    FundedTableSeat.account_id == identity.account_id,
+                )
+            )
+            stack = 0 if seat is None else seat.stack
+        db.add(
+            WalletOperation(
+                actor_id=identity.account_id,
+                operation_id=operation_id,
+                fingerprint=fingerprint,
+                wallet_balance=balance,
+                stack=stack,
+                created_at=_now(),
+            )
+        )
+        if amount > 0:
+            db.add(
+                WalletLedger(
+                    actor_id=identity.account_id,
+                    account_id=identity.account_id,
+                    operation_id=operation_id,
+                    fingerprint=fingerprint,
+                    operation_type=kind,
+                    amount=amount,
+                    balance_after=balance,
+                    table_id=table_id,
+                    linked_movement_id=operation_id,
+                    reason=None,
+                    created_at=_now(),
+                )
+            )
 
     def _consume_invite(self, db: Session, token: str, kind: str) -> Invitation:
         invite = db.scalar(

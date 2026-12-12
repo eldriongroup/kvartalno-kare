@@ -105,21 +105,15 @@ def test_t05_queries_a_b_and_c_at_their_actual_turns() -> None:
     state = _t05_after_short_all_in()
     assert state.active_hand is not None
     assert state.active_hand.current_actor_seat == 1
-    legal_a = legal_actions(
-        state, hand_id=HandId("hand"), hand_sequence=1, player_id=PlayerId("A")
-    )
+    legal_a = legal_actions(state, hand_id=HandId("hand"), hand_sequence=1, player_id=PlayerId("A"))
     assert legal_a.call_amount == 200 and legal_a.min_raise_to == 450
     state = act(state, ActionKind.CALL)
-    legal_b = legal_actions(
-        state, hand_id=HandId("hand"), hand_sequence=1, player_id=PlayerId("B")
-    )
+    legal_b = legal_actions(state, hand_id=HandId("hand"), hand_sequence=1, player_id=PlayerId("B"))
     assert legal_b.call_amount == 50 and legal_b.min_raise_to is None
     with pytest.raises(IllegalActionError):
         act(state, ActionKind.ALL_IN)
     state = act(state, ActionKind.CALL)
-    legal_c = legal_actions(
-        state, hand_id=HandId("hand"), hand_sequence=1, player_id=PlayerId("C")
-    )
+    legal_c = legal_actions(state, hand_id=HandId("hand"), hand_sequence=1, player_id=PlayerId("C"))
     assert legal_c.call_amount == 50 and legal_c.min_raise_to is None
 
 
@@ -132,14 +126,10 @@ def test_t06_queries_both_a_and_b_after_cumulative_short_all_ins(
     state = act(state, ActionKind.CALL)
     state = act(state, ActionKind.ALL_IN)
     state = act(state, ActionKind.ALL_IN)
-    legal_a = legal_actions(
-        state, hand_id=HandId("hand"), hand_sequence=1, player_id=PlayerId("A")
-    )
+    legal_a = legal_actions(state, hand_id=HandId("hand"), hand_sequence=1, player_id=PlayerId("A"))
     assert legal_a.min_raise_to == expected_min
     state = act(state, ActionKind.CALL)
-    legal_b = legal_actions(
-        state, hand_id=HandId("hand"), hand_sequence=1, player_id=PlayerId("B")
-    )
+    legal_b = legal_actions(state, hand_id=HandId("hand"), hand_sequence=1, player_id=PlayerId("B"))
     assert legal_b.min_raise_to == expected_min
 
 
@@ -147,9 +137,7 @@ def test_unknown_player_and_over_stack_raise_are_typed_and_immutable() -> None:
     state = begin({1: 100, 2: 100, 3: 100}, dealer=1)
     snapshot = state
     with pytest.raises(UnknownPlayerError):
-        legal_actions(
-            state, hand_id=HandId("hand"), hand_sequence=1, player_id=PlayerId("missing")
-        )
+        legal_actions(state, hand_id=HandId("hand"), hand_sequence=1, player_id=PlayerId("missing"))
     with pytest.raises(InvalidActionAmountError):
         act(state, ActionKind.RAISE_TO, 101)
     assert state == snapshot
@@ -161,9 +149,7 @@ def test_all_in_short_call_and_exact_call(caller_stack: int, expected_call: int)
     state = act(state, ActionKind.ALL_IN)
     assert state.active_hand is not None
     actor = next(player for player in state.active_hand.players if player.seat == 5)
-    legal = legal_actions(
-        state, hand_id=HandId("hand"), hand_sequence=1, player_id=actor.player_id
-    )
+    legal = legal_actions(state, hand_id=HandId("hand"), hand_sequence=1, player_id=actor.player_id)
     assert legal.call_amount == expected_call
     assert legal.can_all_in
     completed = act(state, ActionKind.ALL_IN)

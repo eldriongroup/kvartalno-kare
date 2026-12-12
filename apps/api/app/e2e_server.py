@@ -22,6 +22,39 @@ invitation = setup.create_invitation(admin)
 setup.redeem_signup(invitation, "player", "player test passphrase", None)
 setup.seat_account("admin", "demo", "player-a", 1)
 setup.seat_account("player", "demo", "player-b", 5)
+_, player = setup.login("player", "player test passphrase")
+setup.admin_credit(
+    admin,
+    account_id=admin.account_id,
+    amount=200,
+    reason="E2E fixture",
+    operation_id="00000000-0000-0000-0000-000000000001",
+)
+setup.admin_credit(
+    admin,
+    account_id=player.account_id,
+    amount=200,
+    reason="E2E fixture",
+    operation_id="00000000-0000-0000-0000-000000000002",
+)
+setup.buy_in(
+    admin,
+    table_id="demo",
+    amount=100,
+    operation_id="00000000-0000-0000-0000-000000000003",
+    minimum=20,
+    maximum=100,
+    between_hands=True,
+)
+setup.buy_in(
+    player,
+    table_id="demo",
+    amount=100,
+    operation_id="00000000-0000-0000-0000-000000000004",
+    minimum=20,
+    maximum=100,
+    between_hands=True,
+)
 setup.close()
 
 app = create_app(
@@ -29,6 +62,7 @@ app = create_app(
         enabled=True,
         allowed_origins=("http://localhost:4200",),
         ticket_file=str(TICKET_FILE),
+        local_funding_database_url=database_url,
     ),
     deterministic_tests=True,
     auth_settings=AuthSettings(database_url, ("http://localhost:4200",)),

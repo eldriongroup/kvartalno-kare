@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test('two browser contexts play a complete hand and start the next hand', async ({ browser }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(120_000);
   const contextA = await browser.newContext();
   const contextB = await browser.newContext();
   const playerA = await contextA.newPage();
@@ -58,6 +58,23 @@ test('two browser contexts play a complete hand and start the next hand', async 
     await playerA.getByTestId('start-hand').click();
     await expect(playerA.getByText('Hand 2')).toBeVisible();
     await expect(playerB.getByText('Hand 2')).toBeVisible();
+    // End the consecutive hand legally, then cash out between hands.
+    const aFold = playerA.locator('.action-panel button:not([disabled])').filter({ hasText: /^Fold$/ });
+    const bFold = playerB.locator('.action-panel button:not([disabled])').filter({ hasText: /^Fold$/ });
+    await expect.poll(async () => await aFold.count() + await bFold.count()).toBe(1);
+    await (await aFold.count() === 1 ? aFold : bFold).click();
+    await expect(playerB.getByTestId('hand-result')).toContainText('Hand complete');
+    await playerB.getByRole('button', { name: 'Cash out' }).click();
+    await expect(playerB).toHaveURL(/\/lobby$/);
+    const balance = await playerB.getByTestId('wallet-balance').textContent();
+    expect(balance).toMatch(/Wallet: \d+ chips/);
+    await playerB.reload();
+    await playerB.goto('/login');
+    await playerB.getByLabel('Username').fill('player');
+    await playerB.getByLabel('Password').fill('player test passphrase');
+    await playerB.getByRole('button', { name: 'Continue' }).click();
+    await expect(playerB).toHaveURL(/\/lobby$/);
+    await expect(playerB.getByTestId('wallet-balance')).toHaveText(balance ?? '');
   } finally {
     await contextA.close();
     await contextB.close();

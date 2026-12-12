@@ -14,6 +14,9 @@ database_url = os.environ.get("DATABASE_URL")
 if database_url:
     config.set_main_option("sqlalchemy.url", normalize_database_url(database_url))
 target_metadata = Base.metadata
+isolated_schema = os.environ.get("ALEMBIC_SCHEMA")
+if isolated_schema and not isolated_schema.startswith("feature006_test_"):
+    raise RuntimeError("ALEMBIC_SCHEMA must be a verified Feature 006 test schema")
 
 
 def run_migrations_offline() -> None:
@@ -33,6 +36,9 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
+        if isolated_schema:
+            connection.exec_driver_sql(f'SET search_path TO "{isolated_schema}"')
+            connection.commit()
         context.configure(connection=connection, target_metadata=target_metadata)
         with context.begin_transaction():
             context.run_migrations()

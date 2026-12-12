@@ -4,7 +4,7 @@ import asyncio
 import json
 import secrets
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TypeAlias
 from uuid import uuid4
 
@@ -12,6 +12,7 @@ from app.poker import (
     Card,
     HandId,
     PokerDomainError,
+    SeatedPlayer,
     TableState,
     apply_action,
     project_table,
@@ -25,8 +26,11 @@ from .model import (
     CommandOutcome,
     CommitRequest,
     CommittedEvent,
+    FundingCommand,
+    FundingKind,
     OutcomeCode,
     PlayerActionCommand,
+    SeatSyncCommand,
     StartHandCommand,
     StoredTable,
     TableCommand,
@@ -72,9 +76,56 @@ def _fingerprint(command: TableCommand) -> str:
             "action": command.action.kind.value,
             "amount": command.action.amount,
         }
+    elif isinstance(command, SeatSyncCommand):
+        base["payload"] = {
+            "seats": [
+                {"player_id": seat.player_id, "seat": seat.seat, "stack": seat.stack}
+                for seat in command.seats
+            ]
+        }
+    elif isinstance(command, FundingCommand):
+        base["payload"] = {
+            "kind": command.kind.value,
+            "account_id": command.account_id,
+            "player_id": command.player_id,
+            "seat": command.seat,
+            "amount": command.amount,
+            "minimum_buy_in": command.minimum_buy_in,
+            "maximum_buy_in": command.maximum_buy_in,
+        }
     else:
         base["payload"] = {}
     return json.dumps(base, sort_keys=True, separators=(",", ":"))
+
+
+def _apply_funding_state(state: TableState, command: FundingCommand) -> TableState:
+    if state.active_hand is not None:
+        raise PokerDomainError("funding is only allowed between hands")
+    existing = next((seat for seat in state.seats if seat.player_id == command.player_id), None)
+    if command.kind is FundingKind.BUY_IN:
+        if (
+            existing is not None
+            or type(command.amount) is not int
+            or not command.minimum_buy_in <= command.amount <= command.maximum_buy_in
+        ):
+            raise PokerDomainError("invalid buy-in")
+        seats = (*state.seats, SeatedPlayer(command.player_id, command.seat, command.amount))
+    elif command.kind is FundingKind.TOP_UP:
+        if existing is None or type(command.amount) is not int or command.amount <= 0:
+            raise PokerDomainError("invalid top-up")
+        if existing.stack + command.amount > command.maximum_buy_in:
+            raise PokerDomainError("stack limit")
+        seats = tuple(
+            replace(seat, stack=seat.stack + command.amount)
+            if seat.player_id == command.player_id
+            else seat
+            for seat in state.seats
+        )
+    else:
+        if existing is None or command.amount is not None:
+            raise PokerDomainError("invalid cash-out")
+        seats = tuple(seat for seat in state.seats if seat.player_id != command.player_id)
+    return replace(state, seats=tuple(sorted(seats, key=lambda seat: seat.seat)))
 
 
 @dataclass(slots=True)
@@ -245,8 +296,14 @@ class TableActor:
                     player_id=command.player_id,
                     action=command.action,
                 )
-            else:
+            elif isinstance(command, BetweenHandsCommand):
                 next_state = to_between_hands(state)
+            elif isinstance(command, SeatSyncCommand):
+                if state.active_hand is not None:
+                    raise PokerDomainError("cannot synchronize seats during a hand")
+                next_state = replace(state, seats=command.seats)
+            else:
+                next_state = _apply_funding_state(state, command)
         except PokerDomainError as error:
             outcome = CommandOutcome(
                 False,
@@ -258,18 +315,21 @@ class TableActor:
             await self._commit(command, fingerprint, outcome, state, revision, None)
             return outcome
 
+        next_revision = revision + (next_state != state)
         outcome = CommandOutcome(
             True,
             OutcomeCode.ACCEPTED,
-            revision + 1,
+            next_revision,
             submission_sequence=sequence,
         )
-        await self._commit(
-            command, fingerprint, outcome, next_state, revision + 1, type(command).__name__
+        committed = await self._commit(
+            command, fingerprint, outcome, next_state, next_revision, type(command).__name__
         )
-        self._adopted = StoredTable(next_state, revision + 1)
-        await self._notify(command, outcome, next_state)
-        return outcome
+        if not committed.accepted:
+            return committed
+        self._adopted = StoredTable(next_state, next_revision)
+        await self._notify(command, committed, next_state)
+        return committed
 
     def _validate(
         self, command: TableCommand, revision: int, sequence: int
@@ -285,8 +345,13 @@ class TableActor:
                 revision,
                 submission_sequence=sequence,
             )
-        if isinstance(command, (StartHandCommand, BetweenHandsCommand)):
+        if isinstance(command, (StartHandCommand, BetweenHandsCommand, SeatSyncCommand)):
             authorized = command.caller.is_admin
+        elif isinstance(command, FundingCommand):
+            authorized = (
+                command.caller.actor_id == command.account_id
+                and command.caller.player_id == command.player_id
+            )
         else:
             authorized = (
                 command.caller.player_id is not None
@@ -317,8 +382,8 @@ class TableActor:
         state: TableState,
         new_revision: int,
         event_type: str | None,
-    ) -> None:
-        await self._store.commit(
+    ) -> CommandOutcome:
+        return await self._store.commit(
             CommitRequest(
                 table_id=self.table_id,
                 key=(command.caller.actor_id, command.command_id),
@@ -328,6 +393,9 @@ class TableActor:
                 new_revision=new_revision,
                 state=state,
                 event_type=event_type,
+                funding=(
+                    command if outcome.accepted and isinstance(command, FundingCommand) else None
+                ),
             )
         )
 
