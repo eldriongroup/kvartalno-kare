@@ -21,6 +21,7 @@ from .model import (
     CommitRequest,
     FundingKind,
     IdempotencyKey,
+    LobbyKind,
     OutcomeCode,
     StoredCommand,
     StoredTable,
@@ -146,6 +147,8 @@ class PostgreSQLTableCommandStore:
                 if durable_revision != request.base_revision:
                     raise StoreConflictError("base revision does not match durable state")
                 committed = request.outcome
+                if request.lobby is not None:
+                    committed = self._apply_lobby(db, request)
                 if request.funding is not None:
                     committed = self._apply_funding(db, request)
                 committed_state = (
@@ -234,7 +237,17 @@ class PostgreSQLTableCommandStore:
                 revision=request.base_revision,
                 message="account_not_found",
             )
-        membership = (
+        session = (
+            db.execute(
+                text(
+                    "SELECT status,minimum_buy_in,maximum_buy_in,capacity FROM poker_table_sessions WHERE table_id=:table FOR UPDATE"
+                ),
+                {"table": request.table_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        membership_row = (
             db.execute(
                 text(
                     "SELECT player_id,seat FROM auth_table_memberships WHERE table_id=:table AND account_id=:account FOR UPDATE"
@@ -243,6 +256,9 @@ class PostgreSQLTableCommandStore:
             )
             .mappings()
             .one_or_none()
+        )
+        membership: dict[str, object] | None = (
+            None if membership_row is None else dict(membership_row)
         )
         funded = (
             db.execute(
@@ -267,6 +283,33 @@ class PostgreSQLTableCommandStore:
                 stack=current_stack,
             )
 
+        if command.kind is FundingKind.BUY_IN and (session is None or session["status"] != "open"):
+            return rejected("table_not_open")
+
+        if command.kind is FundingKind.BUY_IN and command.claim_seat:
+            assert session is not None
+            if not 0 <= command.seat < int(session["capacity"]):
+                return rejected("invalid_seat")
+            occupied = db.execute(
+                text("SELECT 1 FROM auth_table_memberships WHERE table_id=:table AND seat=:seat"),
+                {"table": request.table_id, "seat": command.seat},
+            ).scalar_one_or_none()
+            if membership is None and occupied is None:
+                db.execute(
+                    text(
+                        "INSERT INTO auth_table_memberships(id,table_id,account_id,player_id,seat) VALUES (:id,:table,:account,:player,:seat)"
+                    ),
+                    {
+                        "id": str(uuid4()),
+                        "table": request.table_id,
+                        "account": command.account_id,
+                        "player": command.player_id,
+                        "seat": command.seat,
+                    },
+                )
+                membership = {"player_id": command.player_id, "seat": command.seat}
+            elif membership is None:
+                return rejected("seat_unavailable")
         if (
             membership is None
             or membership["player_id"] != command.player_id
@@ -280,6 +323,10 @@ class PostgreSQLTableCommandStore:
             if funded is not None or command.amount is None:
                 return rejected("already_bought_in")
             amount = command.amount
+            minimum = command.minimum_buy_in if session is None else int(session["minimum_buy_in"])
+            maximum = command.maximum_buy_in if session is None else int(session["maximum_buy_in"])
+            if not minimum <= amount <= maximum:
+                return rejected("invalid_buy_in")
             if int(account) < amount:
                 return rejected("insufficient_funds")
             new_stack, new_wallet = amount, int(account) - amount
@@ -367,6 +414,123 @@ class PostgreSQLTableCommandStore:
                 },
             )
         return replace(request.outcome, wallet_balance=new_wallet, stack=new_stack)
+
+    @staticmethod
+    def _apply_lobby(db: Connection, request: CommitRequest) -> CommandOutcome:
+        command = request.lobby
+        assert command is not None
+        row = (
+            db.execute(
+                text("SELECT * FROM poker_table_sessions WHERE table_id=:table FOR UPDATE"),
+                {"table": request.table_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        now = datetime.now(UTC)
+        if command.kind is LobbyKind.OPEN:
+            values = (
+                command.small_blind,
+                command.big_blind,
+                command.minimum_buy_in,
+                command.maximum_buy_in,
+                command.capacity,
+            )
+            if any(type(value) is not int for value in values):
+                return replace(
+                    request.outcome,
+                    accepted=False,
+                    code=OutcomeCode.INVALID_COMMAND,
+                    revision=request.base_revision,
+                    message="invalid_settings",
+                )
+            small, big, minimum, maximum, capacity = values
+            assert (
+                small is not None
+                and big is not None
+                and minimum is not None
+                and maximum is not None
+                and capacity is not None
+            )
+            if (
+                small <= 0
+                or big <= small
+                or minimum <= 0
+                or maximum < minimum
+                or not 2 <= capacity <= 8
+            ):
+                return replace(
+                    request.outcome,
+                    accepted=False,
+                    code=OutcomeCode.DOMAIN_REJECTED,
+                    revision=request.base_revision,
+                    message="invalid_settings",
+                )
+            if row is not None and row["status"] != "closed":
+                return replace(
+                    request.outcome,
+                    accepted=False,
+                    code=OutcomeCode.DOMAIN_REJECTED,
+                    revision=request.base_revision,
+                    message="table_already_open",
+                )
+            sequence = 1 if row is None else int(row["session_sequence"]) + 1
+            db.execute(
+                text("""INSERT INTO poker_table_sessions(table_id,session_sequence,status,small_blind,big_blind,minimum_buy_in,maximum_buy_in,capacity,updated_at)
+                VALUES (:table,:sequence,'open',:small,:big,:minimum,:maximum,:capacity,:now)
+                ON CONFLICT(table_id) DO UPDATE SET session_sequence=:sequence,status='open',small_blind=:small,big_blind=:big,minimum_buy_in=:minimum,maximum_buy_in=:maximum,capacity=:capacity,updated_at=:now"""),
+                {
+                    "table": request.table_id,
+                    "sequence": sequence,
+                    "small": small,
+                    "big": big,
+                    "minimum": minimum,
+                    "maximum": maximum,
+                    "capacity": capacity,
+                    "now": now,
+                },
+            )
+        elif command.kind is LobbyKind.CLOSE:
+            if row is None or row["status"] == "closed":
+                return request.outcome
+            funded_count = db.execute(
+                text("SELECT count(*) FROM funded_table_seats WHERE table_id=:table"),
+                {"table": request.table_id},
+            ).scalar_one()
+            status = (
+                "closing" if request.state.active_hand is not None or funded_count else "closed"
+            )
+            db.execute(
+                text(
+                    "UPDATE poker_table_sessions SET status=:status,updated_at=:now WHERE table_id=:table"
+                ),
+                {"status": status, "now": now, "table": request.table_id},
+            )
+        else:
+            if row is None or row["status"] != "open" or command.account_id is None:
+                return replace(
+                    request.outcome,
+                    accepted=False,
+                    code=OutcomeCode.DOMAIN_REJECTED,
+                    revision=request.base_revision,
+                    message="table_not_open",
+                )
+            ready = command.kind is LobbyKind.RETURN
+            updated = db.execute(
+                text(
+                    "UPDATE funded_table_seats SET ready=:ready WHERE table_id=:table AND account_id=:account"
+                ),
+                {"ready": ready, "table": request.table_id, "account": command.account_id},
+            )
+            if updated.rowcount != 1:
+                return replace(
+                    request.outcome,
+                    accepted=False,
+                    code=OutcomeCode.DOMAIN_REJECTED,
+                    revision=request.base_revision,
+                    message="not_seated",
+                )
+        return request.outcome
 
     def close(self) -> None:
         self.engine.dispose()

@@ -28,6 +28,8 @@ from .model import (
     CommittedEvent,
     FundingCommand,
     FundingKind,
+    LobbyCommand,
+    LobbyKind,
     OutcomeCode,
     PlayerActionCommand,
     SeatSyncCommand,
@@ -92,6 +94,17 @@ def _fingerprint(command: TableCommand) -> str:
             "amount": command.amount,
             "minimum_buy_in": command.minimum_buy_in,
             "maximum_buy_in": command.maximum_buy_in,
+            "claim_seat": command.claim_seat,
+        }
+    elif isinstance(command, LobbyCommand):
+        base["payload"] = {
+            "kind": command.kind.value,
+            "account_id": command.account_id,
+            "small_blind": command.small_blind,
+            "big_blind": command.big_blind,
+            "minimum_buy_in": command.minimum_buy_in,
+            "maximum_buy_in": command.maximum_buy_in,
+            "capacity": command.capacity,
         }
     else:
         base["payload"] = {}
@@ -105,6 +118,7 @@ def _apply_funding_state(state: TableState, command: FundingCommand) -> TableSta
     if command.kind is FundingKind.BUY_IN:
         if (
             existing is not None
+            or any(seat.seat == command.seat for seat in state.seats)
             or type(command.amount) is not int
             or not command.minimum_buy_in <= command.amount <= command.maximum_buy_in
         ):
@@ -302,8 +316,12 @@ class TableActor:
                 if state.active_hand is not None:
                     raise PokerDomainError("cannot synchronize seats during a hand")
                 next_state = replace(state, seats=command.seats)
-            else:
+            elif isinstance(command, FundingCommand):
                 next_state = _apply_funding_state(state, command)
+            else:
+                if command.kind in (LobbyKind.SIT_OUT, LobbyKind.RETURN) and state.active_hand:
+                    raise PokerDomainError("readiness changes are only allowed between hands")
+                next_state = state
         except PokerDomainError as error:
             outcome = CommandOutcome(
                 False,
@@ -315,7 +333,7 @@ class TableActor:
             await self._commit(command, fingerprint, outcome, state, revision, None)
             return outcome
 
-        next_revision = revision + (next_state != state)
+        next_revision = revision + (next_state != state or isinstance(command, LobbyCommand))
         outcome = CommandOutcome(
             True,
             OutcomeCode.ACCEPTED,
@@ -347,6 +365,12 @@ class TableActor:
             )
         if isinstance(command, (StartHandCommand, BetweenHandsCommand, SeatSyncCommand)):
             authorized = command.caller.is_admin
+        elif isinstance(command, LobbyCommand):
+            authorized = (
+                command.caller.is_admin
+                if command.kind in (LobbyKind.OPEN, LobbyKind.CLOSE)
+                else command.caller.actor_id == command.account_id
+            )
         elif isinstance(command, FundingCommand):
             authorized = (
                 command.caller.actor_id == command.account_id
@@ -396,6 +420,7 @@ class TableActor:
                 funding=(
                     command if outcome.accepted and isinstance(command, FundingCommand) else None
                 ),
+                lobby=(command if outcome.accepted and isinstance(command, LobbyCommand) else None),
             )
         )
 

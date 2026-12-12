@@ -75,6 +75,20 @@ class FundedTableSeat(Base):
     player_id: Mapped[str] = mapped_column(String(64))
     seat: Mapped[int] = mapped_column(Integer)
     stack: Mapped[int] = mapped_column(BigInteger)
+    ready: Mapped[bool] = mapped_column(default=True)
+
+
+class PokerTableSession(Base):
+    __tablename__ = "poker_table_sessions"
+    table_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_sequence: Mapped[int] = mapped_column(BigInteger, default=0)
+    status: Mapped[str] = mapped_column(String(16), default="closed")
+    small_blind: Mapped[int] = mapped_column(BigInteger, default=10)
+    big_blind: Mapped[int] = mapped_column(BigInteger, default=20)
+    minimum_buy_in: Mapped[int] = mapped_column(BigInteger, default=20)
+    maximum_buy_in: Mapped[int] = mapped_column(BigInteger, default=100)
+    capacity: Mapped[int] = mapped_column(Integer, default=8)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class WalletOperation(Base):

@@ -4,7 +4,7 @@ import asyncio
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from sqlalchemy import create_engine, select, text
 
@@ -13,11 +13,17 @@ from app.auth.models import FundedTableSeat
 from app.auth.service import normalize_database_url
 from app.poker import HandId, PlayerId, SeatedPlayer, TableState, standard_deck
 from app.table_actor import (
+    BetweenHandsCommand,
     CallerContext,
     CommittedEvent,
+    FundingCommand,
+    FundingKind,
     InMemoryTableCommandStore,
+    LobbyCommand,
+    LobbyKind,
     PostgreSQLTableCommandStore,
     SeatSyncCommand,
+    StartHandCommand,
     TableActor,
     TableActorRegistry,
 )
@@ -39,6 +45,8 @@ class MultiplayerSettings:
     ticket_file: str | None = None
     database_url: str | None = None
     local_funding_database_url: str | None = None
+    between_hand_delay_seconds: float = 5
+    empty_table_grace_seconds: float = 60
 
     def validate(self) -> None:
         if self.enabled and self.environment == "production" and self.database_url is None:
@@ -66,6 +74,7 @@ class LocalMultiplayerRuntime:
         self.actor: TableActor | None = None
         self._deck_source = deck_source
         self._hand_id_source = hand_id_source
+        self._lifecycle_task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
         if not self.settings.enabled:
@@ -106,6 +115,7 @@ class LocalMultiplayerRuntime:
                     snapshot = await actor.snapshot()
                     await asyncio.to_thread(self._persist_local_stacks, snapshot.projection.seats)
                 await self.hub.broadcast_latest(self.settings.demo_table_id, actor)
+                self._schedule_lifecycle()
 
         sources: dict[str, object] = {"notifier": notifier}
         if self._deck_source is not None:
@@ -117,6 +127,7 @@ class LocalMultiplayerRuntime:
             adopted = await self.actor.snapshot()
             if adopted.projection.seats != seats:
                 raise RuntimeError("durable funded seats conflict with authoritative table state")
+            self._schedule_lifecycle()
         if self.settings.ticket_file is not None:
             tickets = {
                 "player-a": await self.issue_admin_ticket(ttl_seconds=300),
@@ -125,6 +136,9 @@ class LocalMultiplayerRuntime:
             Path(self.settings.ticket_file).write_text(json.dumps(tickets), encoding="utf-8")
 
     async def close(self) -> None:
+        if self._lifecycle_task is not None:
+            self._lifecycle_task.cancel()
+            await asyncio.gather(self._lifecycle_task, return_exceptions=True)
         await self.hub.close()
         await self.registry.close()
         close = getattr(self.store, "close", None)
@@ -133,6 +147,151 @@ class LocalMultiplayerRuntime:
         self.actor = None
         if self.settings.ticket_file is not None:
             Path(self.settings.ticket_file).unlink(missing_ok=True)
+
+    def _schedule_lifecycle(self) -> None:
+        if self.settings.database_url is None:
+            return
+        if self._lifecycle_task is not None:
+            self._lifecycle_task.cancel()
+        self._lifecycle_task = asyncio.create_task(self._advance_lifecycle())
+
+    async def _advance_lifecycle(self) -> None:
+        await asyncio.sleep(self.settings.between_hand_delay_seconds)
+        actor = self.actor
+        if actor is None or self.settings.database_url is None:
+            return
+        engine = create_engine(normalize_database_url(self.settings.database_url))
+        try:
+            with engine.connect() as db:
+                session = (
+                    db.execute(
+                        text("SELECT * FROM poker_table_sessions WHERE table_id=:table"),
+                        {"table": self.settings.demo_table_id},
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+                rows = (
+                    db.execute(
+                        text(
+                            "SELECT account_id,player_id,seat,stack,ready FROM funded_table_seats "
+                            "WHERE table_id=:table ORDER BY seat"
+                        ),
+                        {"table": self.settings.demo_table_id},
+                    )
+                    .mappings()
+                    .all()
+                )
+        finally:
+            engine.dispose()
+        if session is None:
+            return
+        snapshot = await actor.snapshot()
+        sequence = int(session["session_sequence"])
+        if session["status"] == "open" and not rows:
+            remaining = (
+                self.settings.empty_table_grace_seconds - self.settings.between_hand_delay_seconds
+            )
+            if remaining > 0:
+                await asyncio.sleep(remaining)
+            engine = create_engine(normalize_database_url(self.settings.database_url))
+            try:
+                with engine.connect() as db:
+                    current = (
+                        db.execute(
+                            text(
+                                "SELECT status,session_sequence FROM poker_table_sessions "
+                                "WHERE table_id=:table"
+                            ),
+                            {"table": self.settings.demo_table_id},
+                        )
+                        .mappings()
+                        .one_or_none()
+                    )
+                    occupied = db.execute(
+                        text("SELECT count(*) FROM funded_table_seats WHERE table_id=:table"),
+                        {"table": self.settings.demo_table_id},
+                    ).scalar_one()
+            finally:
+                engine.dispose()
+            if (
+                current is not None
+                and current["status"] == "open"
+                and int(current["session_sequence"]) == sequence
+                and occupied == 0
+            ):
+                snapshot = await actor.snapshot()
+                await actor.submit(
+                    LobbyCommand(
+                        self.settings.demo_table_id,
+                        uuid5(NAMESPACE_URL, f"empty-close:{sequence}"),
+                        CallerContext("system:lobby", is_admin=True),
+                        snapshot.revision,
+                        LobbyKind.CLOSE,
+                    )
+                )
+            return
+        if session["status"] == "closing" and snapshot.projection.active_hand is None:
+            for row in rows:
+                snapshot = await actor.snapshot()
+                await actor.submit(
+                    FundingCommand(
+                        self.settings.demo_table_id,
+                        uuid5(NAMESPACE_URL, f"close:{sequence}:{row['account_id']}"),
+                        CallerContext(row["account_id"], player_id=PlayerId(row["player_id"])),
+                        snapshot.revision,
+                        FundingKind.CASH_OUT,
+                        row["account_id"],
+                        PlayerId(row["player_id"]),
+                        int(row["seat"]),
+                        None,
+                        int(session["minimum_buy_in"]),
+                        int(session["maximum_buy_in"]),
+                    )
+                )
+            snapshot = await actor.snapshot()
+            await actor.submit(
+                LobbyCommand(
+                    self.settings.demo_table_id,
+                    uuid5(NAMESPACE_URL, f"close-final:{sequence}"),
+                    CallerContext("system:lobby", is_admin=True),
+                    snapshot.revision,
+                    LobbyKind.CLOSE,
+                )
+            )
+            return
+        eligible = [row for row in rows if row["ready"] and int(row["stack"]) > 0]
+        if (
+            session["status"] != "open"
+            or len(eligible) < 2
+            or snapshot.projection.active_hand is not None
+            or snapshot.projection.hand_sequence == 0
+        ):
+            return
+        hand_sequence = snapshot.projection.hand_sequence + 1
+        if snapshot.projection.completed_hand is not None:
+            outcome = await actor.submit(
+                BetweenHandsCommand(
+                    self.settings.demo_table_id,
+                    uuid5(NAMESPACE_URL, f"auto-between:{sequence}:{hand_sequence}"),
+                    CallerContext("system:lobby", is_admin=True),
+                    snapshot.revision,
+                )
+            )
+            if not outcome.accepted:
+                return
+            snapshot = await actor.snapshot()
+        await actor.submit(
+            StartHandCommand(
+                self.settings.demo_table_id,
+                uuid5(NAMESPACE_URL, f"auto-start:{sequence}:{hand_sequence}"),
+                CallerContext("system:lobby", is_admin=True),
+                snapshot.revision,
+                int(eligible[0]["seat"]),
+                int(session["small_blind"]),
+                int(session["big_blind"]),
+            )
+        )
 
     async def issue_demo_ticket(
         self, player_id: PlayerId, *, is_admin: bool = False, ttl_seconds: float = 30

@@ -77,10 +77,38 @@ class FundingCommand:
     amount: int | None
     minimum_buy_in: int
     maximum_buy_in: int
+    claim_seat: bool = False
+
+
+class LobbyKind(str, Enum):
+    OPEN = "open"
+    CLOSE = "close"
+    SIT_OUT = "sit_out"
+    RETURN = "return"
+
+
+@dataclass(frozen=True, slots=True)
+class LobbyCommand:
+    table_id: TableId
+    command_id: UUID
+    caller: CallerContext
+    expected_revision: int
+    kind: LobbyKind
+    account_id: str | None = None
+    small_blind: int | None = None
+    big_blind: int | None = None
+    minimum_buy_in: int | None = None
+    maximum_buy_in: int | None = None
+    capacity: int | None = None
 
 
 TableCommand: TypeAlias = (
-    StartHandCommand | PlayerActionCommand | BetweenHandsCommand | SeatSyncCommand | FundingCommand
+    StartHandCommand
+    | PlayerActionCommand
+    | BetweenHandsCommand
+    | SeatSyncCommand
+    | FundingCommand
+    | LobbyCommand
 )
 
 
@@ -151,3 +179,4 @@ class CommitRequest:
     state: TableState
     event_type: str | None
     funding: FundingCommand | None = None
+    lobby: LobbyCommand | None = None
