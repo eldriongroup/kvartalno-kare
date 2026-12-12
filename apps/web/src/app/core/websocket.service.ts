@@ -1,4 +1,5 @@
 import { Injectable, OnDestroy, signal } from '@angular/core';
+import { websocketUrl } from './deployment-config';
 
 export type ConnectionState = 'connecting' | 'connected' | 'disconnected' | 'error';
 
@@ -16,8 +17,7 @@ export class WebsocketService implements OnDestroy {
   connect(): void {
     this.disconnect();
     this.state.set('connecting');
-    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const socket = new WebSocket(`${protocol}//${location.host}/ws`);
+    const socket = new WebSocket(websocketUrl('/ws'));
     this.socket = socket;
     socket.onopen = () => {
       if (this.socket === socket) this.state.set('connected');

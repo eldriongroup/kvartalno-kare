@@ -1,4 +1,5 @@
 import { Injectable, computed, signal } from '@angular/core';
+import { apiUrl } from '../core/deployment-config';
 
 export interface Account { readonly id: string; readonly username: string; readonly role: 'admin' | 'player'; }
 export interface LobbySeat { readonly seat: number; readonly username: string; readonly stack: number; readonly ready: boolean; readonly disconnected: boolean; }
@@ -11,7 +12,7 @@ export class AuthService {
   readonly authenticated = computed(() => this.accessToken() !== null);
 
   async login(username: string, password: string): Promise<void> {
-    const response = await fetch('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
+    const response = await fetch(apiUrl('/auth/login'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
     const body = await response.json() as { access_token?: string; account?: Account; detail?: string };
     if (!response.ok || !body.access_token || !body.account) throw new Error(body.detail ?? 'Login failed');
     this.accessToken.set(body.access_token); this.account.set(body.account);
@@ -19,17 +20,17 @@ export class AuthService {
 
   async logout(): Promise<void> {
     const token = this.accessToken();
-    if (token) await fetch('/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+    if (token) await fetch(apiUrl('/auth/logout'), { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
     this.accessToken.set(null); this.account.set(null);
   }
 
   async redeem(token: string, username: string, password: string, avatar: string | null): Promise<void> {
-    const response = await fetch('/auth/redeem', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, username, password, avatar }) });
+    const response = await fetch(apiUrl('/auth/redeem'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, username, password, avatar }) });
     if (!response.ok) throw new Error(((await response.json()) as { detail?: string }).detail ?? 'Invitation failed');
   }
 
   async recover(token: string, password: string): Promise<void> {
-    const response = await fetch('/auth/recover', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, password }) });
+    const response = await fetch(apiUrl('/auth/recover'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, password }) });
     if (!response.ok) throw new Error(((await response.json()) as { detail?: string }).detail ?? 'Recovery failed');
   }
 
@@ -73,6 +74,6 @@ export class AuthService {
   private authorized(url: string, init: RequestInit): Promise<Response> {
     const token = this.accessToken();
     if (!token) return Promise.resolve(new Response(null, { status: 401 }));
-    return fetch(url, { ...init, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } });
+    return fetch(apiUrl(url), { ...init, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } });
   }
 }

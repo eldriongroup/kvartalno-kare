@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: kvartalno-kare-api
+    runtime: python
+    plan: starter
+    region: frankfurt
+    numInstances: 1
+    autoDeploy: false
+    buildCommand: pip install ./apps/api
+    startCommand: cd apps/api && uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.11
+      - key: APP_ENV
+        value: production
+      - key: POKER_MULTIPLAYER_ENABLED
+        value: "1"
+      - key: DATABASE_URL
+        sync: false
+      - key: AUTH_ALLOWED_ORIGINS
+        sync: false
+      - key: POKER_LOCAL_ALLOWED_ORIGINS
+        sync: false
+      - key: AUTH_SESSION_TTL_SECONDS
+        value: "3600"
+      - key: AUTH_INVITATION_TTL_SECONDS
+        value: "86400"
+      - key: POKER_ACTION_TIMEOUT_SECONDS
+        value: "30"
+      - key: POKER_DISCONNECT_GRACE_SECONDS
+        value: "120"
+      - key: POKER_MINIMUM_BUY_IN
+        value: "20"
+      - key: POKER_MAXIMUM_BUY_IN
+        value: "100"
