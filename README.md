@@ -4,7 +4,7 @@ Private real-time Texas Hold'em web application for a small group of players, an
 
 ## Status
 
-Lesson 3 establishes the polyglot monorepo, a polished Angular shell, and a minimal native FastAPI health/WebSocket service. Gameplay is not implemented.
+MVP Features 001–009 are represented in the repository. Final validation and live deployment remain pending. Start with [Project Source of Truth](SOURCE_OF_TRUTH.md) and [Release gates](docs/RELEASE.md).
 
 ## Prerequisites
 
@@ -75,22 +75,11 @@ npx nx run api:test
 npx nx run web-e2e:e2e
 ```
 
-Playwright starts both the Angular and FastAPI development servers; it does not require a manually running backend.
+Playwright starts both the Angular and FastAPI development servers; activate the API virtual environment first so `python` resolves to the installed API dependencies.
 
 ## Routes and endpoints
 
-- `/lobby` — service status and table navigation
-- `/table` — placeholder poker-table shell
-- `GET /health` — returns `{ "status": "ok" }`
-- `WebSocket /ws` — sends the versioned `connection.ready` envelope
-
-The Angular development server proxies `/health` and `/ws` to FastAPI.
-
-## Current scope
-
-This slice includes standalone zoneless Angular, routing, SCSS and Tailwind CSS, Vitest, Playwright, a native FastAPI project, health and connection status, thin cross-platform Nx targets, and architecture documentation.
-
-Deferred: authentication, persistence, Supabase, accounts, administration, wallets, poker rules, gameplay, cards, betting, rooms, reconnect/state recovery, GSAP, generated contracts, deployment, and CI/CD.
+The Angular app includes authentication, lobby, administration and live table routes; inspect `apps/web/src/app/app.routes.ts` for current paths. FastAPI provides health, authentication, lobby and authenticated gameplay WebSockets. The development proxy supports local development; production uses public HTTPS/WSS runtime endpoints.
 
 ## Documentation
 
